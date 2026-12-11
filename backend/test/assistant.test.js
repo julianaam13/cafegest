@@ -59,7 +59,7 @@ test('migrate: acrescenta as colunas em falta e deixa só as duas contas', async
     return [];
   } };
   await migrate(db, { info() {} });
-  assert.equal(sqls.filter((s) => s.startsWith('ALTER TABLE')).length, 4);
+  assert.equal(sqls.filter((s) => s.startsWith('ALTER TABLE')).length, 8);
   assert.ok(sqls.some((s) => s.includes("SET username = 'stock'")));
   assert.ok(sqls.some((s) => s.startsWith('DELETE FROM users')));
 });

@@ -13,10 +13,26 @@ const COLUMNS = [
   ['products', 'track_mode', "ALTER TABLE products ADD COLUMN track_mode ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade'"],
   ['products', 'stock_level', "ALTER TABLE products ADD COLUMN stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok'"],
   ['products', 'order_qty', 'ALTER TABLE products ADD COLUMN order_qty DECIMAL(10,3) NULL'],
+  ['products', 'unit_cost', 'ALTER TABLE products ADD COLUMN unit_cost DECIMAL(10,4) NULL'],
+  ['orders', 'unit_price', 'ALTER TABLE orders ADD COLUMN unit_price DECIMAL(10,4) NULL'],
+  ['recipes', 'sale_price', 'ALTER TABLE recipes ADD COLUMN sale_price DECIMAL(10,2) NULL'],
+  ['recipes', 'weekly_portions', 'ALTER TABLE recipes ADD COLUMN weekly_portions INT UNSIGNED NULL'],
   ['sales', 'qty_received', 'ALTER TABLE sales ADD COLUMN qty_received INT UNSIGNED NULL'],
 ];
 
+const TABLES = [
+  `CREATE TABLE IF NOT EXISTS dish_sales (
+     recipe_id INT UNSIGNED NOT NULL,
+     sale_date DATE NOT NULL,
+     qty_sold  INT UNSIGNED NOT NULL,
+     PRIMARY KEY (recipe_id, sale_date),
+     INDEX idx_dish_sales_date (sale_date),
+     CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB`,
+];
+
 export async function migrate(db, logger) {
+  for (const ddl of TABLES) await db.query(ddl);
   for (const [table, column, ddl] of COLUMNS) {
     if (!(await hasColumn(db, table, column))) {
       await db.query(ddl);

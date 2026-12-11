@@ -39,6 +39,7 @@ CREATE TABLE products (
   track_mode  ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal, açúcar...: há / pouco / acabou
   stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok',        -- só usado quando track_mode = 'nivel'
   order_qty   DECIMAL(10,3) NULL,                -- quantidade habitual de encomenda (opcional)
+  unit_cost   DECIMAL(10,4) NULL,                -- custo médio por unidade (EUR), atualizado ao receber encomendas com preço
   supplier_id INT UNSIGNED NULL,
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -64,7 +65,9 @@ CREATE TABLE stock_movements (
 CREATE TABLE recipes (
   id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name         VARCHAR(100) NOT NULL UNIQUE,
-  instructions TEXT NULL
+  instructions TEXT NULL,
+  sale_price   DECIMAL(10,2) NULL,                -- preço de venda de uma dose (EUR)
+  weekly_portions INT UNSIGNED NULL               -- estimativa de pratos por semana (até haver vendas registadas)
 ) ENGINE=InnoDB;
 
 -- qty = quantidade do produto necessária por DOSE
@@ -105,6 +108,7 @@ CREATE TABLE orders (
   supplier_id      INT UNSIGNED NULL,
   status           ENUM('pendente','encomendado','recebido','cancelado') NOT NULL DEFAULT 'pendente',
   note             VARCHAR(255) NULL,
+  unit_price       DECIMAL(10,4) NULL,               -- preço pago por unidade (EUR), indicado ao receber
   created_by_name  VARCHAR(50)  NULL,
   created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -125,6 +129,16 @@ CREATE TABLE sales (
   UNIQUE KEY uq_sales_product_day (product_id, sale_date),
   INDEX idx_sales_date (sale_date),
   CONSTRAINT fk_sales_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Pratos vendidos por dia (para o lucro por prato e para saber quantos pratos se fazem por semana)
+CREATE TABLE dish_sales (
+  recipe_id  INT UNSIGNED NOT NULL,
+  sale_date  DATE NOT NULL,
+  qty_sold   INT UNSIGNED NOT NULL,
+  PRIMARY KEY (recipe_id, sale_date),
+  INDEX idx_dish_sales_date (sale_date),
+  CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- Histórico de épocas festivas (Natal, Páscoa, ...)
