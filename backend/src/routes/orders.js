@@ -1,0 +1,96 @@
+import { Router } from 'express';
+import { ah } from '../lib/http.js';
+import * as v from '../lib/validate.js';
+import { HttpError, notFound } from '../lib/errors.js';
+import { applyStockMovement } from '../lib/stock.js';
+
+const STATUSES = ['pendente', 'encomendado', 'recebido', 'cancelado'];
+
+// Fluxo: o gerente decide as quantidades (cria encomendas) e o responsável pelas
+// compras contacta o fornecedor e acompanha até à receção.
+export default function orderRoutes({ db, audit, requirePerm }) {
+  const r = Router();
+
+  r.get('/orders', requirePerm('orders:read'), ah(async (req, res) => {
+    const where = [];
+    const params = [];
+    if (req.query.status) { where.push('o.status = ?'); params.push(v.oneOf(String(req.query.status), STATUSES, 'estado')); }
+    const rows = await db.query(
+      `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, o.supplier_id, s.name AS supplier_name,
+              o.status, o.note, o.created_by_name, o.created_at, o.updated_at
+         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
+         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY FIELD(o.status, 'pendente', 'encomendado', 'recebido', 'cancelado'), o.id DESC
+        LIMIT 300`,
+      params,
+    );
+    res.json(rows);
+  }));
+
+  r.post('/orders', requirePerm('orders:create'), ah(async (req, res) => {
+    const raw = req.body?.items;
+    if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'Indique pelo menos um item a encomendar');
+    if (raw.length > 50) throw new HttpError(400, 'Demasiados itens de uma só vez (máximo 50)');
+
+    const ids = await db.tx(async (q) => {
+      const created = [];
+      for (const [i, it] of raw.entries()) {
+        const productId = v.optionalId(it?.product_id, `item ${i + 1}: produto`);
+        let name = v.str(it?.item_name, `item ${i + 1}: nome`, { max: 120, optional: true });
+        let unit = v.str(it?.unit, `item ${i + 1}: unidade`, { max: 20, optional: true });
+        let supplierId = v.optionalId(it?.supplier_id, `item ${i + 1}: fornecedor`);
+        const qty = v.quantity(it?.qty, `item ${i + 1}: quantidade`);
+        const note = v.str(it?.note, `item ${i + 1}: nota`, { max: 255, optional: true });
+
+        if (productId) {
+          const p = await q('SELECT name, unit, supplier_id FROM products WHERE id = ?', [productId]);
+          if (!p.length) throw new HttpError(400, `Item ${i + 1}: produto inexistente`);
+          name = name || p[0].name;
+          unit = unit || p[0].unit;
+          supplierId = supplierId || p[0].supplier_id;
+        }
+        if (!name) throw new HttpError(400, `Item ${i + 1}: indique o nome ou o produto`);
+
+        const ins = await q(
+          'INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, note, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [name, productId, qty, unit, supplierId, note, req.user.username],
+        );
+        created.push(ins.insertId);
+      }
+      return created;
+    });
+    await audit(req, 'criar_encomendas', 'order', ids.join(','), `${ids.length} itens`);
+    res.status(201).json({ ids });
+  }));
+
+  // pendente -> encomendado -> recebido (ou cancelado). Ao receber, entra no stock.
+  r.patch('/orders/:id/status', requirePerm('orders:update'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const status = v.oneOf(req.body?.status, STATUSES, 'estado');
+    const addToStock = req.body?.add_to_stock !== false;
+    let stockAdded = false;
+
+    await db.tx(async (q) => {
+      const rows = await q('SELECT id, status, product_id, qty FROM orders WHERE id = ? FOR UPDATE', [id]);
+      if (!rows.length) throw notFound('Encomenda não encontrada');
+      const o = rows[0];
+      if (o.status === 'recebido' || o.status === 'cancelado') throw new HttpError(409, 'Esta encomenda já está fechada');
+
+      await q('UPDATE orders SET status = ? WHERE id = ?', [status, id]);
+      if (status === 'recebido' && addToStock && o.product_id) {
+        const prod = await q('SELECT track_mode FROM products WHERE id = ?', [o.product_id]);
+        if (prod[0]?.track_mode === 'nivel') {
+          // sal, açúcar...: não tem quantidade; ao chegar volta a "há"
+          await q("UPDATE products SET stock_level = 'ok' WHERE id = ?", [o.product_id]);
+        } else {
+          await applyStockMovement(q, { productId: o.product_id, type: 'entrada', qty: o.qty, note: `Receção da encomenda #${id}`, user: req.user });
+        }
+        stockAdded = true;
+      }
+    });
+    await audit(req, 'estado_encomenda', 'order', id, `${status}${stockAdded ? ' (stock atualizado)' : ''}`);
+    res.json({ ok: true, stock_added: stockAdded });
+  }));
+
+  return r;
+}

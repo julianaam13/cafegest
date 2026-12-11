@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+// Componentes e funções de apoio partilhados pelas páginas.
+
+export const fmtNum = (n) => (n === null || n === undefined ? '' : String(Math.round(Number(n) * 1000) / 1000).replace('.', ','));
+export const fmtDate = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
+export const fmtDateTime = (s) => (s ? `${fmtDate(s)} ${String(s).slice(11, 16)}` : '');
+
+export const todayLocal = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-DD
+export const mondayOf = (ymd) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7));
+  return dt.toISOString().slice(0, 10);
+};
+export const addDays = (ymd, n) => {
+  const dt = new Date(`${ymd}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
+};
+export const WEEKDAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+
+// Carrega dados de uma função async, com estados de loading/erro e recarregar()
+export function useLoad(fn, deps = []) {
+  const [state, setState] = useState({ data: null, error: '', loading: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const run = useCallback(() => {
+    setState((s) => ({ ...s, loading: true, error: '' }));
+    return fn()
+      .then((data) => setState({ data, error: '', loading: false }))
+      .catch((e) => setState({ data: null, error: e.message, loading: false }));
+  }, deps);
+  useEffect(() => { run(); }, [run]);
+  return { ...state, reload: run };
+}
+
+export function Loading({ state }) {
+  if (state.loading && !state.data) return <p className="muted">A carregar…</p>;
+  if (state.error) {
+    return (
+      <div className="alert error" role="alert">
+        {state.error} <button className="link" onClick={state.reload}>Tentar de novo</button>
+      </div>
+    );
+  }
+  return null;
+}
+
+export function Alert({ kind = 'error', children }) {
+  if (!children) return null;
+  return <div className={`alert ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>;
+}
+
+export function Modal({ title, onClose, children, wide }) {
+  useEffect(() => {
+    const h = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [onClose]);
+  return (
+    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="modal-head">
+          <h2>{title}</h2>
+          <button className="icon" onClick={onClose} aria-label="Fechar">✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Field({ label, hint, children }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+      {hint && <small className="muted">{hint}</small>}
+    </label>
+  );
+}
+
+export function Badge({ kind = 'gray', children }) {
+  return <span className={`badge ${kind}`}>{children}</span>;
+}
+
+export function ExpiryBadge({ expiry }) {
+  if (!expiry || expiry.status === 'ok') return null;
+  if (expiry.status === 'expirado') return <Badge kind="red">Expirado</Badge>;
+  return <Badge kind="orange">{expiry.days === 0 ? 'Expira hoje' : `Expira em ${expiry.days} d`}</Badge>;
+}
+
+export function PageHead({ title, children }) {
+  return (
+    <div className="page-head">
+      <h1>{title}</h1>
+      <div className="actions">{children}</div>
+    </div>
+  );
+}
+
+// Descarrega os dados como CSV (abre no Excel)
+export function downloadCsv(filename, rows) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = '﻿' + rows.map((r) => r.map(esc).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// Barra horizontal simples (sem bibliotecas)
+export function Bar({ value, max, kind = 'blue' }) {
+  const pct = max ? Math.max(2, Math.round((value / max) * 100)) : 0;
+  return <div className="bar"><div className={`bar-fill ${kind}`} style={{ width: `${pct}%` }} /></div>;
+}
+
+export const roleLabel = (role) => (role === 'gerente' ? 'Gerente' : 'Gestor de stock');
+
+export const UNITS = ['un', 'kg', 'g', 'l', 'ml', 'cx', 'pacote', 'saco', 'garrafa', 'lata'];
+export const DEFAULT_CATEGORIES = ['Mercearia', 'Laticínios', 'Frescos', 'Cafés e bebidas', 'Padaria', 'Pastelaria', 'Congelados', 'Limpeza'];
+export const DEFAULT_SEASONS = ['Natal', 'Páscoa', 'Dia dos Namorados', 'Carnaval', 'Santos Populares', 'Dia de Todos os Santos'];
+
+// Menu com uma lista de opções + "Outro…", que abre um campo para escrever uma nova.
+// Se o valor atual não está na lista, mostra-o como "Outro" já preenchido.
+export function SelectOther({ value, onChange, options, otherLabel = 'Outro…', placeholder = 'Escreva…', required, id }) {
+  const list = [...new Set(options.filter(Boolean))];
+  const [other, setOther] = useState(false);
+  const showOther = other || (!!value && !list.includes(value));
+  return (
+    <div className="select-other">
+      <select
+        id={id}
+        value={showOther ? '__other' : value}
+        required={required && !showOther}
+        onChange={(e) => {
+          if (e.target.value === '__other') { setOther(true); onChange(''); } else { setOther(false); onChange(e.target.value); }
+        }}
+      >
+        {!value && !showOther && <option value="" disabled>Escolher…</option>}
+        {list.map((o) => <option key={o} value={o}>{o}</option>)}
+        <option value="__other">{otherLabel}</option>
+      </select>
+      {showOther && (
+        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} maxLength={100} required={required} autoFocus={!value} />
+      )}
+    </div>
+  );
+}
+
+// Estado guardado no navegador (sobrevive a mudar de página e a recarregar). Sempre com try/catch.
+export function useStored(key, initial) {
+  const [val, setVal] = useState(() => {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : initial; } catch { return initial; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch { /* sem armazenamento */ }
+  }, [key, val]);
+  return [val, setVal];
+}
+
+export function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Menu de "três pontos" para as ações secundárias de uma linha. Abre em posição fixa para não ser cortado
+// pela tabela (que tem scroll horizontal). items: [{ label, onClick, danger }] (valores falsos são ignorados).
+export function RowMenu({ items, label = 'Mais ações' }) {
+  const [pos, setPos] = useState(null);
+  const btn = useRef(null);
+  const list = items.filter(Boolean);
+
+  useEffect(() => {
+    if (!pos) return undefined;
+    const close = () => setPos(null);
+    const key = (e) => e.key === 'Escape' && close();
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', key);
+    };
+  }, [pos]);
+
+  function toggle() {
+    if (pos) return setPos(null);
+    const r = btn.current.getBoundingClientRect();
+    const h = list.length * 38 + 12;
+    const up = r.bottom + h > window.innerHeight && r.top > h;
+    return setPos({ right: Math.max(8, window.innerWidth - r.right), top: up ? r.top - h - 4 : r.bottom + 4 });
+  }
+
+  return (
+    <>
+      <button ref={btn} type="button" className="icon more-btn" aria-label={label} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>⋯</button>
+      {pos && (
+        <>
+          <div className="menu-backdrop" onMouseDown={() => setPos(null)} />
+          <div className="menu" role="menu" style={{ top: pos.top, right: pos.right }}>
+            {list.map((it) => (
+              <button key={it.label} type="button" role="menuitem" className={`menu-item ${it.danger ? 'danger' : ''}`}
+                onClick={() => { setPos(null); it.onClick(); }}>{it.label}</button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

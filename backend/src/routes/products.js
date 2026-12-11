@@ -1,0 +1,181 @@
+import { Router } from 'express';
+import { ah, todayStr } from '../lib/http.js';
+import * as v from '../lib/validate.js';
+import { notFound, forbidden } from '../lib/errors.js';
+import { expiryStatus, isLowStock, LEVELS, MOVEMENT_TYPES } from '../lib/logic.js';
+import { applyStockMovement } from '../lib/stock.js';
+import { can } from '../permissions.js';
+
+const PRODUCT_COLS = `p.id, p.name, p.category, p.unit, p.qty, p.min_qty, p.expiry_date, p.for_sale,
+       p.track_mode, p.stock_level, p.order_qty, p.supplier_id, s.name AS supplier_name`;
+
+const LOW_SQL = "((p.track_mode = 'quantidade' AND p.qty < p.min_qty) OR (p.track_mode = 'nivel' AND p.stock_level <> 'ok'))";
+
+export default function productRoutes({ db, config, audit, requirePerm }) {
+  const r = Router();
+  const today = () => todayStr(config.timezone);
+
+  const decorate = (p) => ({
+    ...p,
+    for_sale: Number(p.for_sale) === 1,
+    low: isLowStock(p),
+    expiry: expiryStatus(p.expiry_date, today()),
+  });
+
+  r.get('/products', requirePerm('stock:read'), ah(async (req, res) => {
+    const where = [];
+    const params = [];
+    if (req.query.search) { where.push('p.name LIKE ?'); params.push(`%${String(req.query.search).slice(0, 50)}%`); }
+    if (req.query.category) { where.push('p.category = ?'); params.push(String(req.query.category).slice(0, 50)); }
+    if (req.query.low === '1') where.push(LOW_SQL);
+    if (req.query.for_sale === '1') where.push('p.for_sale = 1');
+    const rows = await db.query(
+      `SELECT ${PRODUCT_COLS} FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY p.name`,
+      params,
+    );
+    res.json(rows.map(decorate));
+  }));
+
+  r.get('/products/categories', requirePerm('stock:read'), ah(async (req, res) => {
+    const rows = await db.query('SELECT DISTINCT category FROM products ORDER BY category');
+    res.json(rows.map((x) => x.category));
+  }));
+
+  // Alertas para o painel inicial: stock baixo, validades e encomendas em curso
+  r.get('/alerts', requirePerm('stock:read'), ah(async (req, res) => {
+    const low = await db.query(`SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.track_mode, p.stock_level FROM products p WHERE ${LOW_SQL} ORDER BY p.name`);
+    const exp = await db.query(
+      `SELECT id, name, unit, qty, expiry_date FROM products
+        WHERE expiry_date IS NOT NULL AND expiry_date <= DATE_ADD(CURDATE(), INTERVAL 7 DAY) AND qty > 0
+        ORDER BY expiry_date`,
+    );
+    // Encomendas: primeiro as que ainda falta fazer (prioridade), depois só a contagem das já pedidas
+    const toOrder = await db.query(
+      `SELECT o.id, o.item_name, o.qty, o.unit, s.name AS supplier_name
+         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
+        WHERE o.status = 'pendente' ORDER BY s.name, o.id LIMIT 12`,
+    );
+    const cnt = await db.query(
+      "SELECT SUM(status = 'pendente') AS to_order, SUM(status = 'encomendado') AS waiting FROM orders WHERE status IN ('pendente', 'encomendado')",
+    );
+    res.json({
+      low: low.map((p) => ({ ...p, level: p.track_mode === 'nivel' ? p.stock_level : null })),
+      expiring: exp.map((p) => ({ ...p, expiry: expiryStatus(p.expiry_date, today()) })),
+      to_order: toOrder,
+      to_order_count: Number(cnt[0]?.to_order || 0),
+      waiting_count: Number(cnt[0]?.waiting || 0),
+      open_orders: Number(cnt[0]?.to_order || 0) + Number(cnt[0]?.waiting || 0),
+    });
+  }));
+
+  r.get('/products/:id', requirePerm('stock:read'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const rows = await db.query(
+      `SELECT ${PRODUCT_COLS} FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?`,
+      [id],
+    );
+    if (!rows.length) throw notFound('Produto não encontrado');
+    res.json(decorate(rows[0]));
+  }));
+
+  r.post('/products', requirePerm('stock:write'), ah(async (req, res) => {
+    const b = req.body || {};
+    const name = v.str(b.name, 'nome', { max: 100 });
+    const category = v.str(b.category ?? 'Geral', 'categoria', { max: 50 });
+    const unit = v.str(b.unit, 'unidade', { max: 20 });
+    const minQty = b.min_qty === undefined ? 0 : v.quantity(b.min_qty, 'quantidade mínima', { allowZero: true });
+    const initial = b.qty === undefined ? 0 : v.quantity(b.qty, 'quantidade inicial', { allowZero: true });
+    const expiry = v.date(b.expiry_date, 'validade', { optional: true });
+    const supplierId = v.optionalId(b.supplier_id, 'fornecedor');
+    const forSale = v.bool(b.for_sale);
+    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
+    const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
+
+    const id = await db.tx(async (q) => {
+      const ins = await q(
+        'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode, order_qty) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
+        [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty],
+      );
+      if (initial > 0 && trackMode === 'quantidade') {
+        await applyStockMovement(q, { productId: ins.insertId, type: 'entrada', qty: initial, note: 'Stock inicial', user: req.user });
+      }
+      return ins.insertId;
+    });
+    await audit(req, 'criar_produto', 'product', id, name);
+    res.status(201).json({ id });
+  }));
+
+  // Edita os dados do produto. A quantidade só muda através de movimentos (fica registada).
+  r.put('/products/:id', requirePerm('stock:write'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const b = req.body || {};
+    const name = v.str(b.name, 'nome', { max: 100 });
+    const category = v.str(b.category ?? 'Geral', 'categoria', { max: 50 });
+    const unit = v.str(b.unit, 'unidade', { max: 20 });
+    const minQty = v.quantity(b.min_qty ?? 0, 'quantidade mínima', { allowZero: true });
+    const expiry = v.date(b.expiry_date, 'validade', { optional: true });
+    const supplierId = v.optionalId(b.supplier_id, 'fornecedor');
+    const forSale = v.bool(b.for_sale);
+    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
+    const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
+
+    const result = await db.query(
+      'UPDATE products SET name = ?, category = ?, unit = ?, min_qty = ?, expiry_date = ?, supplier_id = ?, for_sale = ?, track_mode = ?, order_qty = ? WHERE id = ?',
+      [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty, id],
+    );
+    if (result.affectedRows === 0) throw notFound('Produto não encontrado');
+    await audit(req, 'editar_produto', 'product', id, name);
+    res.json({ ok: true });
+  }));
+
+  // Produtos controlados por nível (sal, açúcar...): há / pouco / acabou
+  r.put('/products/:id/level', requirePerm('stock:write'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const level = v.oneOf(req.body?.level, LEVELS, 'nível');
+    const result = await db.query("UPDATE products SET stock_level = ? WHERE id = ? AND track_mode = 'nivel'", [level, id]);
+    if (result.affectedRows === 0) throw notFound('Produto não encontrado ou não é controlado por nível');
+    await audit(req, 'stock_nivel', 'product', id, level);
+    res.json({ ok: true, level });
+  }));
+
+  r.delete('/products/:id', requirePerm('stock:delete'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const result = await db.query('DELETE FROM products WHERE id = ?', [id]);
+    if (result.affectedRows === 0) throw notFound('Produto não encontrado');
+    await audit(req, 'apagar_produto', 'product', id, null);
+    res.json({ ok: true });
+  }));
+
+  // Entradas, saídas, perdas e acertos de inventário
+  r.post('/products/:id/movements', requirePerm('stock:write'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const b = req.body || {};
+    const type = v.oneOf(b.type, MOVEMENT_TYPES, 'tipo');
+    if (type === 'ajuste' && !can(req.user.role, 'stock:adjust')) {
+      // acertar inventário só para o gerente
+      await audit(req, 'acesso_negado', 'stock:adjust', id, `${req.method} ${req.originalUrl}`);
+      throw forbidden('Só o gerente pode acertar o inventário');
+    }
+    const qty = v.quantity(b.qty, 'quantidade', { allowZero: type === 'ajuste' });
+    const note = v.str(b.note, 'nota', { max: 255, optional: true });
+    const expiry = type === 'entrada' ? v.date(b.expiry_date, 'validade', { optional: true }) : null;
+
+    const after = await db.tx((q) => applyStockMovement(q, { productId: id, type, qty, note, user: req.user, expiry }));
+    await audit(req, `stock_${type}`, 'product', id, `${qty}${note ? ' - ' + note : ''}`);
+    res.status(201).json({ product_id: id, qty_after: after });
+  }));
+
+  r.get('/products/:id/movements', requirePerm('stock:read'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const rows = await db.query(
+      `SELECT id, type, qty, qty_after, note, username, created_at
+         FROM stock_movements WHERE product_id = ? ORDER BY id DESC LIMIT ${limit}`,
+      [id],
+    );
+    res.json(rows);
+  }));
+
+  return r;
+}

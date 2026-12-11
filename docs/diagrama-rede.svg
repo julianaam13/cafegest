@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 660" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>
+  </defs>
+  <rect width="1000" height="660" fill="#fff"/>
+  <text x="500" y="28" text-anchor="middle" font-size="20" font-weight="bold">CafeGest — diagrama de rede e implementação</text>
+
+  <!-- Zona: café -->
+  <rect x="20" y="50" width="250" height="400" rx="12" fill="#eef5ff" stroke="#4a7bd0" stroke-width="2"/>
+  <text x="145" y="75" text-anchor="middle" font-weight="bold" fill="#2a5aa8">Rede do café (Wi-Fi / LAN)</text>
+  <rect x="45" y="100" width="200" height="70" rx="8" fill="#fff" stroke="#4a7bd0"/>
+  <text x="145" y="128" text-anchor="middle" font-weight="bold">Gerente</text>
+  <text x="145" y="148" text-anchor="middle" font-size="12">telemóvel / PC · login + 2FA</text>
+  <rect x="45" y="200" width="200" height="70" rx="8" fill="#fff" stroke="#4a7bd0"/>
+  <text x="145" y="228" text-anchor="middle" font-weight="bold">Gestor de stock</text>
+  <text x="145" y="248" text-anchor="middle" font-size="12">telemóvel / PC · conta de stock</text>
+  <text x="145" y="310" text-anchor="middle" font-size="12" fill="#444">Navegador: só fala HTTPS</text>
+  <text x="145" y="330" text-anchor="middle" font-size="12" fill="#444">Sessão com expiração (2 h)</text>
+  <rect x="45" y="360" width="200" height="60" rx="8" fill="#fff" stroke="#999" stroke-dasharray="5 4"/>
+  <text x="145" y="386" text-anchor="middle" font-size="12">Router do café</text>
+  <text x="145" y="404" text-anchor="middle" font-size="12">(sem portas abertas para fora)</text>
+
+  <!-- Servidor -->
+  <rect x="340" y="50" width="450" height="560" rx="12" fill="#f7f7f7" stroke="#555" stroke-width="2"/>
+  <text x="565" y="75" text-anchor="middle" font-weight="bold">Servidor do café (mini-PC com Docker)</text>
+
+  <rect x="360" y="95" width="410" height="150" rx="10" fill="#fff6e5" stroke="#d58a00" stroke-width="2"/>
+  <text x="372" y="115" font-size="12" font-weight="bold" fill="#a56700">frontend_net (rede ligada ao anfitrião)</text>
+  <rect x="380" y="130" width="170" height="95" rx="8" fill="#fff" stroke="#d58a00"/>
+  <text x="465" y="155" text-anchor="middle" font-weight="bold">nginx</text>
+  <text x="465" y="175" text-anchor="middle" font-size="12">:443 TLS 1.2/1.3</text>
+  <text x="465" y="192" text-anchor="middle" font-size="12">:80 → redireciona</text>
+  <text x="465" y="209" text-anchor="middle" font-size="12">CSP, X-Frame, nosniff</text>
+  <rect x="590" y="130" width="160" height="95" rx="8" fill="#fff" stroke="#d58a00"/>
+  <text x="670" y="155" text-anchor="middle" font-weight="bold">backend</text>
+  <text x="670" y="175" text-anchor="middle" font-size="12">Node + Express :3000</text>
+  <text x="670" y="192" text-anchor="middle" font-size="12">JWT · RBAC · bcrypt</text>
+  <text x="670" y="209" text-anchor="middle" font-size="12">limite de pedidos · auditoria</text>
+
+  <rect x="360" y="290" width="410" height="300" rx="10" fill="#eaf7ea" stroke="#2f8f3a" stroke-width="2"/>
+  <text x="372" y="310" font-size="12" font-weight="bold" fill="#1f6a28">backend_net (INTERNA: sem acesso à Internet nem ao anfitrião)</text>
+  <rect x="380" y="330" width="170" height="90" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="465" y="358" text-anchor="middle" font-weight="bold">MySQL 8</text>
+  <text x="465" y="378" text-anchor="middle" font-size="12">:3306 (sem porta publicada)</text>
+  <text x="465" y="396" text-anchor="middle" font-size="12">utilizador com o mínimo</text>
+  <text x="465" y="410" text-anchor="middle" font-size="12">de privilégios</text>
+  <rect x="590" y="330" width="160" height="90" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="670" y="358" text-anchor="middle" font-weight="bold">backup</text>
+  <text x="670" y="378" text-anchor="middle" font-size="12">cópia diária (mysqldump)</text>
+  <text x="670" y="396" text-anchor="middle" font-size="12">retenção por dias</text>
+  <rect x="380" y="460" width="170" height="60" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="465" y="486" text-anchor="middle" font-size="13" font-weight="bold">volume db_data</text>
+  <text x="465" y="504" text-anchor="middle" font-size="12">dados da aplicação</text>
+  <rect x="590" y="460" width="160" height="60" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="670" y="486" text-anchor="middle" font-size="13" font-weight="bold">pasta ./backups</text>
+  <text x="670" y="504" text-anchor="middle" font-size="12">no anfitrião</text>
+  <text x="565" y="560" text-anchor="middle" font-size="12" fill="#1f6a28">A base de dados só é alcançável pelo backend e pelo backup.</text>
+
+  <!-- Internet -->
+  <rect x="840" y="110" width="140" height="150" rx="12" fill="#fdeef0" stroke="#c0392b" stroke-width="2"/>
+  <text x="910" y="135" text-anchor="middle" font-weight="bold" fill="#a02a1e">Internet</text>
+  <rect x="852" y="150" width="116" height="48" rx="8" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+  <text x="910" y="170" text-anchor="middle" font-size="12">Serviço de IA</text>
+  <text x="910" y="186" text-anchor="middle" font-size="11">(opcional)</text>
+  <rect x="852" y="206" width="116" height="42" rx="8" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+  <text x="910" y="224" text-anchor="middle" font-size="12">Cópia externa</text>
+  <text x="910" y="240" text-anchor="middle" font-size="11">(recomendada)</text>
+
+  <!-- Setas -->
+  <path d="M245,135 L380,175" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M245,235 L380,195" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <text x="300" y="150" font-size="12" font-weight="bold" fill="#333" transform="rotate(14 300 150)">HTTPS 443</text>
+  <path d="M550,178 L590,178" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)" fill="none"/>
+  <text x="570" y="170" text-anchor="middle" font-size="11">HTTP</text>
+  <path d="M640,225 L500,330" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <text x="590" y="290" font-size="12" font-weight="bold" fill="#333" transform="rotate(-36 590 290)">SQL 3306</text>
+  <path d="M590,375 L550,375" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M465,420 L465,460" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M670,420 L670,460" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M750,160 L852,170" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)" fill="none"/>
+  <text x="800" y="150" text-anchor="middle" font-size="11" fill="#666">HTTPS (só saída)</text>
+  <path d="M750,440 Q820,440 840,248 L852,236" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)" fill="none"/>
+  <text x="815" y="345" font-size="11" fill="#666" transform="rotate(-84 815 345)">cifrada, manual/opcional</text>
+
+  <!-- Legenda -->
+  <text x="20" y="480" font-size="13" font-weight="bold">Legenda</text>
+  <line x1="20" y1="498" x2="60" y2="498" stroke="#333" stroke-width="2" marker-end="url(#a)"/><text x="68" y="502" font-size="12">ligação usada sempre</text>
+  <line x1="20" y1="520" x2="60" y2="520" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)"/><text x="68" y="524" font-size="12">ligação opcional (Internet)</text>
+  <text x="20" y="550" font-size="12" fill="#444">Sem Internet: tudo funciona na rede do</text>
+  <text x="20" y="566" font-size="12" fill="#444">café; só a IA volta à base local.</text>
+  <text x="20" y="590" font-size="12" fill="#444">Sem Wi-Fi/servidor: a aplicação fica</text>
+  <text x="20" y="606" font-size="12" fill="#444">indisponível (ver docs).</text>
+</svg>

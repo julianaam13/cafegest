@@ -1,0 +1,80 @@
+import { useState } from 'react';
+import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from './auth.jsx';
+import { roleLabel } from './ui.jsx';
+import Login from './pages/Login.jsx';
+import Dashboard from './pages/Dashboard.jsx';
+import Stock from './pages/Stock.jsx';
+import Plan from './pages/Plan.jsx';
+import Orders from './pages/Orders.jsx';
+import Suppliers from './pages/Suppliers.jsx';
+import Sales from './pages/Sales.jsx';
+import Stats from './pages/Stats.jsx';
+import Seasonal from './pages/Seasonal.jsx';
+import Admin from './pages/Admin.jsx';
+import Account from './pages/Account.jsx';
+import Assistant from './pages/Assistant.jsx';
+
+// [rota, texto, permissão necessária]
+const NAV = [
+  ['/', 'Início', null],
+  ['/stock', 'Stock', 'stock:read'],
+  ['/planeamento', 'Planeamento e compras', 'plan:read'],
+  ['/encomendas', 'Encomendas', 'orders:read'],
+  ['/fornecedores', 'Fornecedores', 'suppliers:read'],
+  ['/vendas', 'Vendas', 'sales:read'],
+  ['/estatisticas', 'Estatísticas', 'stats:read'],
+  ['/sazonais', 'Épocas festivas', 'seasonal:read'],
+  ['/assistente', '✨ Assistente', null],
+];
+const ADMIN = ['/administracao', 'Administração', 'users:manage']; // fica sozinho, no fundo da coluna
+
+export default function App() {
+  const { user, can, loading, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+
+  if (loading) return <p className="center muted">A carregar…</p>;
+  if (!user) return <Login />;
+
+  const links = NAV.filter(([, , perm]) => !perm || can(perm));
+  const showAdmin = can(ADMIN[2]);
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <button className="icon menu-btn" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
+        <strong className="brand">☕ CafeGest</strong>
+        <span className="spacer" />
+        <NavLink to="/conta" className="who" onClick={() => setOpen(false)}>
+          {user.name} <small>({roleLabel(user.role)})</small>
+        </NavLink>
+        <button className="btn small" onClick={logout}>Terminar sessão</button>
+      </header>
+      <nav className={`sidebar ${open ? 'open' : ''}`}>
+        {links.map(([to, label]) => (
+          <NavLink key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}>{label}</NavLink>
+        ))}
+        {showAdmin && (
+          <NavLink to={ADMIN[0]} className="nav-admin" onClick={() => setOpen(false)}>{ADMIN[1]}</NavLink>
+        )}
+      </nav>
+      <main className="content">
+        <div className="content-inner">
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/stock" element={<Stock />} />
+          <Route path="/planeamento" element={<Plan />} />
+          <Route path="/encomendas" element={<Orders />} />
+          <Route path="/fornecedores" element={<Suppliers />} />
+          <Route path="/vendas" element={<Sales />} />
+          <Route path="/estatisticas" element={can('stats:read') ? <Stats /> : <Navigate to="/" replace />} />
+          <Route path="/sazonais" element={<Seasonal />} />
+          <Route path="/administracao" element={can('users:manage') ? <Admin /> : <Navigate to="/" replace />} />
+          <Route path="/assistente" element={<Assistant />} />
+          <Route path="/conta" element={<Account />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        </div>
+      </main>
+    </div>
+  );
+}

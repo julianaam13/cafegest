@@ -1,0 +1,39 @@
+// Migrações leves e idempotentes: atualizam uma base de dados já existente sem apagar dados.
+// (db/schema.sql só corre quando o volume da BD é criado pela primeira vez.)
+
+async function hasColumn(db, table, column) {
+  const rows = await db.query(
+    'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [table, column],
+  );
+  return Number(rows[0]?.n) > 0;
+}
+
+const COLUMNS = [
+  ['products', 'track_mode', "ALTER TABLE products ADD COLUMN track_mode ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade'"],
+  ['products', 'stock_level', "ALTER TABLE products ADD COLUMN stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok'"],
+  ['products', 'order_qty', 'ALTER TABLE products ADD COLUMN order_qty DECIMAL(10,3) NULL'],
+  ['sales', 'qty_received', 'ALTER TABLE sales ADD COLUMN qty_received INT UNSIGNED NULL'],
+];
+
+export async function migrate(db, logger) {
+  for (const [table, column, ddl] of COLUMNS) {
+    if (!(await hasColumn(db, table, column))) {
+      await db.query(ddl);
+      logger.info('migration_column_added', { table, column });
+    }
+  }
+
+  // Passou a haver só duas contas: gerente e gestor de stock ("stock").
+  // A conta partilhada antiga passa a ser o gestor de stock; as contas individuais são removidas.
+  const stock = await db.query("SELECT id FROM users WHERE username = 'stock'");
+  if (!stock.length) {
+    const old = await db.query("SELECT id FROM users WHERE username = 'funcionarios'");
+    if (old.length) {
+      await db.query("UPDATE users SET username = 'stock', name = 'Gestor de stock' WHERE id = ?", [old[0].id]);
+      logger.info('migration_user_renamed', { from: 'funcionarios', to: 'stock' });
+    }
+  }
+  const removed = await db.query("DELETE FROM users WHERE role = 'funcionario' AND username <> 'stock'");
+  if (removed?.affectedRows) logger.info('migration_users_removed', { count: removed.affectedRows });
+}

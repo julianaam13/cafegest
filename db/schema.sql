@@ -1,0 +1,156 @@
+-- CafeGest - esquema da base de dados (MySQL 8)
+-- Executado automaticamente no primeiro arranque do contentor MySQL.
+-- A base de dados (MYSQL_DATABASE) já é criada e selecionada pelo contentor.
+
+SET NAMES utf8mb4;
+
+CREATE TABLE users (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  username        VARCHAR(50)  NOT NULL UNIQUE,
+  name            VARCHAR(100) NOT NULL,
+  password_hash   VARCHAR(100) NOT NULL,            -- bcrypt, nunca texto simples
+  role            ENUM('gerente','funcionario') NOT NULL,   -- 'funcionario' = gestor de stock (só há 2 contas)
+  active          TINYINT(1)   NOT NULL DEFAULT 1,
+  failed_attempts INT          NOT NULL DEFAULT 0,
+  locked_until    DATETIME     NULL,
+  last_login      DATETIME     NULL,
+  created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE suppliers (
+  id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name           VARCHAR(100) NOT NULL UNIQUE,
+  phone          VARCHAR(30)  NULL,
+  email          VARCHAR(120) NULL,
+  delivery_days  VARCHAR(100) NULL,   -- ex.: "Seg, Qua, Sex"
+  delivery_hours VARCHAR(50)  NULL,   -- ex.: "07:00-09:00"
+  notes          VARCHAR(255) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE products (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name        VARCHAR(100) NOT NULL UNIQUE,
+  category    VARCHAR(50)  NOT NULL DEFAULT 'Geral',
+  unit        VARCHAR(20)  NOT NULL,
+  qty         DECIMAL(10,3) NOT NULL DEFAULT 0,
+  min_qty     DECIMAL(10,3) NOT NULL DEFAULT 0,
+  expiry_date DATE         NULL,
+  for_sale    TINYINT(1)   NOT NULL DEFAULT 0,   -- 1 = produto vendido diretamente (aparece nas vendas)
+  track_mode  ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal, açúcar...: há / pouco / acabou
+  stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok',        -- só usado quando track_mode = 'nivel'
+  order_qty   DECIMAL(10,3) NULL,                -- quantidade habitual de encomenda (opcional)
+  supplier_id INT UNSIGNED NULL,
+  created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT chk_products_qty CHECK (qty >= 0),
+  CONSTRAINT chk_products_min CHECK (min_qty >= 0),
+  CONSTRAINT fk_products_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE stock_movements (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id INT UNSIGNED NOT NULL,
+  type       ENUM('entrada','saida','perda','ajuste') NOT NULL,
+  qty        DECIMAL(10,3) NOT NULL,
+  qty_after  DECIMAL(10,3) NOT NULL,
+  note       VARCHAR(255) NULL,
+  user_id    INT UNSIGNED NULL,
+  username   VARCHAR(50)  NULL,                 -- guardado também em texto: mantém-se se a conta for apagada
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_mov_product (product_id, id),
+  CONSTRAINT fk_mov_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE recipes (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name         VARCHAR(100) NOT NULL UNIQUE,
+  instructions TEXT NULL
+) ENGINE=InnoDB;
+
+-- qty = quantidade do produto necessária por DOSE
+CREATE TABLE recipe_items (
+  recipe_id  INT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  qty        DECIMAL(10,3) NOT NULL,
+  PRIMARY KEY (recipe_id, product_id),
+  CONSTRAINT chk_item_qty CHECK (qty > 0),
+  CONSTRAINT fk_item_recipe  FOREIGN KEY (recipe_id)  REFERENCES recipes(id)  ON DELETE CASCADE,
+  CONSTRAINT fk_item_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE meal_plans (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  week_start DATE NOT NULL UNIQUE            -- segunda-feira da semana
+) ENGINE=InnoDB;
+
+CREATE TABLE meal_plan_entries (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  plan_id     INT UNSIGNED NOT NULL,
+  day_of_week TINYINT UNSIGNED NOT NULL,     -- 1 = segunda ... 7 = domingo
+  recipe_id   INT UNSIGNED NOT NULL,
+  portions    INT UNSIGNED NOT NULL,
+  CONSTRAINT chk_entry_day CHECK (day_of_week BETWEEN 1 AND 7),
+  CONSTRAINT chk_entry_portions CHECK (portions > 0),
+  CONSTRAINT fk_entry_plan   FOREIGN KEY (plan_id)   REFERENCES meal_plans(id) ON DELETE CASCADE,
+  CONSTRAINT fk_entry_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id)    ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Encomendas decididas pelo gerente e executadas pelo responsável pelas compras
+CREATE TABLE orders (
+  id               INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  item_name        VARCHAR(120) NOT NULL,
+  product_id       INT UNSIGNED NULL,
+  qty              DECIMAL(10,3) NOT NULL,
+  unit             VARCHAR(20)  NULL,
+  supplier_id      INT UNSIGNED NULL,
+  status           ENUM('pendente','encomendado','recebido','cancelado') NOT NULL DEFAULT 'pendente',
+  note             VARCHAR(255) NULL,
+  created_by_name  VARCHAR(50)  NULL,
+  created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_orders_status (status),
+  CONSTRAINT chk_orders_qty CHECK (qty > 0),
+  CONSTRAINT fk_orders_product  FOREIGN KEY (product_id)  REFERENCES products(id)  ON DELETE SET NULL,
+  CONSTRAINT fk_orders_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Vendas diárias: quantidades vendidas e sobras por produto
+CREATE TABLE sales (
+  id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id  INT UNSIGNED NOT NULL,
+  sale_date   DATE NOT NULL,
+  qty_sold    INT UNSIGNED NOT NULL,
+  qty_leftover INT UNSIGNED NOT NULL DEFAULT 0,
+  qty_received INT UNSIGNED NULL,            -- recebido nesse dia (opcional; só nos dias de entrega)
+  UNIQUE KEY uq_sales_product_day (product_id, sale_date),
+  INDEX idx_sales_date (sale_date),
+  CONSTRAINT fk_sales_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Histórico de épocas festivas (Natal, Páscoa, ...)
+CREATE TABLE seasonal_records (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  season       VARCHAR(40)  NOT NULL,
+  year         SMALLINT UNSIGNED NOT NULL,
+  product_name VARCHAR(100) NOT NULL,
+  bought       INT UNSIGNED NOT NULL,
+  sold         INT UNSIGNED NOT NULL,
+  leftover     INT UNSIGNED NOT NULL,
+  UNIQUE KEY uq_seasonal (season, year, product_name),
+  CONSTRAINT chk_seasonal_totals CHECK (sold + leftover <= bought)
+) ENGINE=InnoDB;
+
+-- Registo de auditoria: quem fez o quê e quando
+CREATE TABLE audit_log (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id    INT UNSIGNED NULL,
+  username   VARCHAR(50)  NULL,
+  action     VARCHAR(50)  NOT NULL,
+  entity     VARCHAR(50)  NULL,
+  entity_id  VARCHAR(50)  NULL,
+  detail     VARCHAR(500) NULL,
+  ip         VARCHAR(64)  NULL,
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_audit_created (created_at),
+  INDEX idx_audit_user (username)
+) ENGINE=InnoDB;

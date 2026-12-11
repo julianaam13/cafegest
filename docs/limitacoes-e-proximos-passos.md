@@ -1,0 +1,38 @@
+# Limitações conhecidas e próximos passos
+
+## Não verificado ainda (faça antes de entregar)
+
+1. **`docker compose up`** nunca foi executado (sem Docker no ambiente de desenvolvimento). O YAML é válido e a lógica
+   foi testada por partes, mas podem aparecer erros de arranque na primeira execução. Se aparecer algum, envie o log.
+2. **MySQL 8:** o SQL foi testado em **MariaDB 10.11**. Deve ser compatível, mas não está provado em MySQL 8.
+3. **Scripts de backup/falha em Docker** (`teste-falha-bd.sh`, `teste-backup-restore.sh`, `backup-loop.sh`): só a sintaxe
+   foi verificada; os mesmos comandos de dump/restore foram testados à mão em MariaDB.
+4. **Interface:** percorrida num browser automatizado (desktop e 390 px de largura) sem erros, mas não testada
+   com utilizadores reais nem em telemóveis reais.
+
+## Limitações de segurança aceites (e como melhorar)
+
+- **HTTPS com CA local** — o navegador avisa até importar `cafegest-ca.crt` (ver README); para uso definitivo, certificado reconhecido (ver `seguranca-e-redes.md` §7).
+- **Sem 2FA** — foi retirado para simplificar o acesso; as proteções de acesso são palavra-passe com hash, bloqueio da conta após falhas e limite de pedidos. Pode voltar a ser acrescentado.
+- **Sem modo offline** com sincronização (ver `seguranca-e-redes.md` §5.1).
+- **Terminar sessão não invalida o token** (JWT sem estado): continua válido até expirar (2 h). Mitigação existente:
+  contas desativadas são recusadas de imediato. Melhoria: lista de tokens revogados.
+- **Token em `sessionStorage`:** um XSS conseguiria lê-lo. Mitigado por React + CSP; alternativa: cookie `HttpOnly`.
+- **Bloqueio de conta** protege contra adivinhação mas permite que um atacante bloqueie uma conta de propósito.
+- **Limites de pedidos em memória** (por processo): suficiente para uma instância.
+- Sem política de retenção do registo de auditoria.
+
+## Limitações funcionais
+
+- **Sugestão sazonal:** usa média ponderada das vendas dos últimos 3 anos + margem (5 % ou 15 % se esgotou). Se as vendas
+  **estão a subir todos os anos** a média ponderada fica atrás da tendência (ex.: Sonhos 70→80→85 sugere 85). É um
+  apoio à decisão do gerente, não uma previsão.
+- A lista de compras assume **stock mínimo** como reserva e não considera o que já está encomendado e a caminho.
+- Receitas em **doses**; não há conversões de unidades (kg ↔ g).
+
+## Funcionalidades extra ainda por fazer (pelo seu documento)
+
+Comparação de preços entre supermercados e histórico de preços · controlo diário de jornais e revistas (VASP) ·
+tarefas e calendário · contagem de inventário guiada · notificações por email · leitura de código de barras · modo
+offline no telemóvel · vários estabelecimentos. A arquitetura (rotas por módulo, `permissions.js`, tabelas independentes)
+permite acrescentá-las módulo a módulo.

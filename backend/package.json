@@ -1,0 +1,23 @@
+{
+  "name": "cafegest-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/api.test.js test/assistant.test.js test/config.test.js test/logic.test.js test/validate.test.js",
+    "test:e2e": "node --test --test-concurrency=1 test-e2e/e2e.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.26.0"
+  }
+}

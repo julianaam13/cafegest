@@ -1,0 +1,110 @@
+name: cafegest
+
+# Redes:
+#  - frontend_net: nginx (único serviço exposto ao exterior, só por HTTPS) <-> backend
+#  - backend_net (internal): backend <-> MySQL <-> backup. Sem acesso à internet nem ao anfitrião.
+# A base de dados NÃO publica nenhuma porta no anfitrião.
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina MYSQL_ROOT_PASSWORD no ficheiro .env}
+      MYSQL_DATABASE: ${DB_NAME:-cafegest}
+      MYSQL_USER: ${DB_USER:-cafegest}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?defina DB_PASSWORD no ficheiro .env}
+      TZ: Europe/Lisbon
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks: [backend_net]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      TZ: Europe/Lisbon
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-cafegest}
+      DB_USER: ${DB_USER:-cafegest}
+      DB_PASSWORD: ${DB_PASSWORD:?defina DB_PASSWORD no ficheiro .env}
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: ${DB_ALLOW_PUBLIC_KEY_RETRIEVAL:-true}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no ficheiro .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-2h}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      GERENTE_PASSWORD: ${GERENTE_PASSWORD:-gerente123}
+      STOCK_PASSWORD: ${STOCK_PASSWORD:-stock123}
+      # Assistente de receitas com IA (opcional). Vazio = usa só a base local de receitas.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      LOG_DIR: /app/logs
+    volumes:
+      - app_logs:/app/logs
+    networks: [frontend_net, backend_net]
+    healthcheck:
+      # /api/live: o processo responde (não depende da BD). /api/health inclui a BD e devolve 503 se ela falhar.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/live >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      HTTPS_PORT: ${HTTPS_PORT:-8443}
+      NGINX_ENVSUBST_FILTER: HTTPS_PORT
+      CERT_SAN: ${CERT_SAN:-}
+    ports:
+      - "${WEB_PORT:-8080}:80"      # só redireciona para HTTPS
+      - "${HTTPS_PORT:-8443}:443"   # a aplicação
+    volumes:
+      - certs:/etc/nginx/certs
+    networks: [frontend_net]
+
+  backup:
+    image: mysql:8.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina MYSQL_ROOT_PASSWORD no ficheiro .env}
+      DB_NAME: ${DB_NAME:-cafegest}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      TZ: Europe/Lisbon
+    entrypoint: ["bash", "/backup-loop.sh"]
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup-loop.sh:/backup-loop.sh:ro
+    networks: [backend_net]
+
+networks:
+  frontend_net: {}
+  backend_net:
+    internal: true
+
+volumes:
+  certs: {}
+  db_data: {}
+  app_logs: {}

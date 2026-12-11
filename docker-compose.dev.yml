@@ -1,0 +1,36 @@
+# Modo desenvolvimento: as alterações ao código aparecem logo no navegador, sem "docker compose up --build".
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   Abrir http://localhost:5173   (frontend com recarregamento automático)
+#
+# O backend reinicia sozinho quando se grava um ficheiro em backend/src. Para voltar ao modo normal (HTTPS em
+# https://localhost:8443): docker compose up -d --build   (sem o segundo ficheiro).
+
+services:
+  backend:
+    environment:
+      NODE_ENV: development
+    command: ["node", "--watch", "src/server.js"]
+    volumes:
+      - ./backend/src:/app/src
+      - app_logs:/app/logs
+
+  dev-web:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install --no-audit --no-fund && npm run dev"
+    environment:
+      API_PROXY: http://backend:3000
+      CHOKIDAR_USEPOLLING: "1"
+    volumes:
+      - ./frontend:/app
+      - dev_node_modules:/app/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    networks: [frontend_net]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  dev_node_modules: {}
