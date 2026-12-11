@@ -3,6 +3,7 @@ import { ah } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { applyStockMovement } from '../lib/stock.js';
+import { weightedAvgCost } from '../lib/costs.js';
 
 const STATUSES = ['pendente', 'encomendado', 'recebido', 'cancelado'];
 
@@ -17,7 +18,7 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     if (req.query.status) { where.push('o.status = ?'); params.push(v.oneOf(String(req.query.status), STATUSES, 'estado')); }
     const rows = await db.query(
       `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, o.supplier_id, s.name AS supplier_name,
-              o.status, o.note, o.created_by_name, o.created_at, o.updated_at
+              o.status, o.note, o.unit_price, o.created_by_name, o.created_at, o.updated_at
          FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY FIELD(o.status, 'pendente', 'encomendado', 'recebido', 'cancelado'), o.id DESC
@@ -68,6 +69,8 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     const id = v.id(req.params.id);
     const status = v.oneOf(req.body?.status, STATUSES, 'estado');
     const addToStock = req.body?.add_to_stock !== false;
+    const rawPrice = req.body?.unit_price;
+    const unitPrice = rawPrice === undefined || rawPrice === null || rawPrice === '' ? null : v.quantity(rawPrice, 'preço por unidade', { allowZero: true, max: 100000 });
     let stockAdded = false;
 
     await db.tx(async (q) => {
@@ -76,9 +79,15 @@ export default function orderRoutes({ db, audit, requirePerm }) {
       const o = rows[0];
       if (o.status === 'recebido' || o.status === 'cancelado') throw new HttpError(409, 'Esta encomenda já está fechada');
 
-      await q('UPDATE orders SET status = ? WHERE id = ?', [status, id]);
+      await q('UPDATE orders SET status = ?, unit_price = COALESCE(?, unit_price) WHERE id = ?', [status, status === 'recebido' ? unitPrice : null, id]);
       if (status === 'recebido' && addToStock && o.product_id) {
-        const prod = await q('SELECT track_mode FROM products WHERE id = ?', [o.product_id]);
+        const prod = await q('SELECT track_mode, qty, unit_cost FROM products WHERE id = ?', [o.product_id]);
+        // custo médio: média ponderada entre o que havia e o que chegou
+        if (unitPrice !== null) {
+          const before = prod[0]?.track_mode === 'nivel' ? 0 : Number(prod[0]?.qty || 0);
+          const avg = weightedAvgCost(prod[0]?.unit_cost, before, o.qty, unitPrice);
+          await q('UPDATE products SET unit_cost = ? WHERE id = ?', [avg, o.product_id]);
+        }
         if (prod[0]?.track_mode === 'nivel') {
           // sal, açúcar...: não tem quantidade; ao chegar volta a "há"
           await q("UPDATE products SET stock_level = 'ok' WHERE id = ?", [o.product_id]);

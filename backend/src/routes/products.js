@@ -7,7 +7,7 @@ import { applyStockMovement } from '../lib/stock.js';
 import { can } from '../permissions.js';
 
 const PRODUCT_COLS = `p.id, p.name, p.category, p.unit, p.qty, p.min_qty, p.expiry_date, p.for_sale,
-       p.track_mode, p.stock_level, p.order_qty, p.supplier_id, s.name AS supplier_name`;
+       p.track_mode, p.stock_level, p.order_qty, p.unit_cost, p.supplier_id, s.name AS supplier_name`;
 
 const LOW_SQL = "((p.track_mode = 'quantidade' AND p.qty < p.min_qty) OR (p.track_mode = 'nivel' AND p.stock_level <> 'ok'))";
 
@@ -21,6 +21,14 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     low: isLowStock(p),
     expiry: expiryStatus(p.expiry_date, today()),
   });
+  // Custos só para quem pode ver estatísticas (o gerente)
+  const view = (req) => (p) => {
+    const d = decorate(p);
+    if (!can(req.user.role, 'stats:read')) delete d.unit_cost;
+    else d.unit_cost = d.unit_cost === null || d.unit_cost === undefined ? null : Number(d.unit_cost);
+    return d;
+  };
+  const costOf = (b) => (b.unit_cost === undefined ? undefined : (b.unit_cost === null || b.unit_cost === '' ? null : v.quantity(b.unit_cost, 'custo médio por unidade', { allowZero: true, max: 100000 })));
 
   r.get('/products', requirePerm('stock:read'), ah(async (req, res) => {
     const where = [];
@@ -34,7 +42,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY p.name`,
       params,
     );
-    res.json(rows.map(decorate));
+    res.json(rows.map(view(req)));
   }));
 
   r.get('/products/categories', requirePerm('stock:read'), ah(async (req, res) => {
@@ -76,7 +84,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
       [id],
     );
     if (!rows.length) throw notFound('Produto não encontrado');
-    res.json(decorate(rows[0]));
+    res.json(view(req)(rows[0]));
   }));
 
   r.post('/products', requirePerm('stock:write'), ah(async (req, res) => {
@@ -91,11 +99,12 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const forSale = v.bool(b.for_sale);
     const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
     const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
+    const unitCost = can(req.user.role, 'stats:read') ? (costOf(b) ?? null) : null;
 
     const id = await db.tx(async (q) => {
       const ins = await q(
-        'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode, order_qty) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
-        [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty],
+        'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode, order_qty, unit_cost) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)',
+        [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty, unitCost],
       );
       if (initial > 0 && trackMode === 'quantidade') {
         await applyStockMovement(q, { productId: ins.insertId, type: 'entrada', qty: initial, note: 'Stock inicial', user: req.user });
@@ -125,6 +134,8 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
       [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty, id],
     );
     if (result.affectedRows === 0) throw notFound('Produto não encontrado');
+    const unitCost = can(req.user.role, 'stats:read') ? costOf(b) : undefined;
+    if (unitCost !== undefined) await db.query('UPDATE products SET unit_cost = ? WHERE id = ?', [unitCost, id]);
     await audit(req, 'editar_produto', 'product', id, name);
     res.json({ ok: true });
   }));
