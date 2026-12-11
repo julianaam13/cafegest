@@ -17,6 +17,7 @@ import orderRoutes from './routes/orders.js';
 import salesRoutes from './routes/sales.js';
 import seasonalRoutes from './routes/seasonal.js';
 import assistantRoutes from './routes/assistant.js';
+import dishRoutes from './routes/dishes.js';
 
 export function createApp({ db, config, logger }) {
   const app = express();
@@ -80,6 +81,7 @@ export function createApp({ db, config, logger }) {
   api.use(planRoutes(ctx));
   api.use(orderRoutes(ctx));
   api.use(salesRoutes(ctx));
+  api.use(dishRoutes(ctx));
   api.use(seasonalRoutes(ctx));
   api.use(assistantRoutes(ctx));
 

@@ -1,0 +1,81 @@
+import { Router } from 'express';
+import { ah, todayStr } from '../lib/http.js';
+import * as v from '../lib/validate.js';
+import { HttpError } from '../lib/errors.js';
+import { profitRows } from '../lib/costs.js';
+
+// Pratos vendidos por dia, lucro por prato e custos médios dos ingredientes.
+export default function dishRoutes({ db, config, audit, requirePerm }) {
+  const r = Router();
+
+  // Pratos com o que ficou registado num dia
+  r.get('/dish-sales', requirePerm('sales:read'), ah(async (req, res) => {
+    const date = v.date(req.query.date || todayStr(config.timezone), 'data');
+    const rows = await db.query(
+      `SELECT r.id AS recipe_id, r.name, d.qty_sold
+         FROM recipes r LEFT JOIN dish_sales d ON d.recipe_id = r.id AND d.sale_date = ?
+        ORDER BY r.name`,
+      [date],
+    );
+    res.json({ date, rows });
+  }));
+
+  r.post('/dish-sales/bulk', requirePerm('sales:write'), ah(async (req, res) => {
+    const date = v.date(req.body?.sale_date, 'data');
+    if (date > todayStr(config.timezone)) throw new HttpError(400, 'Não é possível registar vendas de uma data futura');
+    const raw = req.body?.rows;
+    if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'Indique pelo menos um prato');
+    if (raw.length > 200) throw new HttpError(400, 'Demasiados pratos de uma só vez');
+    const rows = raw.map((x, i) => ({
+      recipe_id: v.id(x?.recipe_id, `linha ${i + 1}: prato`),
+      qty_sold: v.integer(x?.qty_sold, `linha ${i + 1}: vendidos`, { min: 0, max: 100000 }),
+    }));
+    await db.tx(async (q) => {
+      for (const x of rows) {
+        await q(
+          'INSERT INTO dish_sales (recipe_id, sale_date, qty_sold) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE qty_sold = VALUES(qty_sold)',
+          [x.recipe_id, date, x.qty_sold],
+        );
+      }
+    });
+    await audit(req, 'registar_pratos', 'dish_sales', date, `${rows.length} pratos`);
+    res.status(201).json({ ok: true, saved: rows.length });
+  }));
+
+  // Lucro por prato: vendidos x preço de venda, menos o custo dos ingredientes gastos nesses pratos
+  r.get('/stats/profit', requirePerm('stats:read'), ah(async (req, res) => {
+    const to = v.date(req.query.to || todayStr(config.timezone), 'até');
+    const from = v.date(req.query.from || new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10), 'de');
+    const recs = await db.query('SELECT id, name, sale_price FROM recipes ORDER BY name');
+    const items = await db.query('SELECT ri.recipe_id, ri.qty, p.unit_cost FROM recipe_items ri JOIN products p ON p.id = ri.product_id');
+    const sold = await db.query('SELECT recipe_id, SUM(qty_sold) AS n FROM dish_sales WHERE sale_date BETWEEN ? AND ? GROUP BY recipe_id', [from, to]);
+    const soldBy = new Map(sold.map((x) => [x.recipe_id, Number(x.n)]));
+    const list = recs.map((x) => ({ ...x, items: items.filter((i) => i.recipe_id === x.id) }));
+    res.json({ from, to, ...profitRows(list, soldBy) });
+  }));
+
+  // Custo médio por ingrediente (com o fornecedor) e gasto médio por fornecedor
+  r.get('/stats/costs', requirePerm('stats:read'), ah(async (req, res) => {
+    const products = await db.query(
+      `SELECT p.id, p.name, p.unit, p.unit_cost, s.name AS supplier_name,
+              (SELECT o.unit_price FROM orders o WHERE o.product_id = p.id AND o.status = 'recebido' AND o.unit_price IS NOT NULL ORDER BY o.updated_at DESC, o.id DESC LIMIT 1) AS last_price,
+              (SELECT COUNT(*) FROM orders o WHERE o.product_id = p.id AND o.status = 'recebido' AND o.unit_price IS NOT NULL) AS n_priced
+         FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.track_mode = 'quantidade' ORDER BY p.name`,
+    );
+    const suppliers = await db.query(
+      `SELECT COALESCE(s.name, 'Sem fornecedor') AS supplier, COUNT(*) AS n_orders, SUM(o.qty * o.unit_price) AS spent,
+              AVG(o.qty * o.unit_price) AS avg_order
+         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
+        WHERE o.status = 'recebido' AND o.unit_price IS NOT NULL
+        GROUP BY supplier ORDER BY spent DESC`,
+    );
+    const n = (x) => (x === null || x === undefined ? null : Math.round(Number(x) * 100) / 100);
+    res.json({
+      products: products.map((p) => ({ ...p, unit_cost: p.unit_cost === null ? null : Number(p.unit_cost), last_price: p.last_price === null ? null : Number(p.last_price), n_priced: Number(p.n_priced) })),
+      suppliers: suppliers.map((s) => ({ supplier: s.supplier, n_orders: Number(s.n_orders), spent: n(s.spent), avg_order: n(s.avg_order) })),
+    });
+  }));
+
+  return r;
+}
