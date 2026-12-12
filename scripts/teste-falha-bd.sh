@@ -8,7 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-BASE="${BASE_URL:-https://localhost:${HTTPS_PORT:-8443}}"
+BASE="${BASE_URL:-http://localhost:${WEB_PORT:-8080}}"
 USER_NAME="${TEST_USER:-gerente}"
 USER_PASS="${TEST_PASSWORD:-Gerente-Demo-2026}"
 mkdir -p evidencias

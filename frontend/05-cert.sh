@@ -8,6 +8,7 @@
 #
 # CERT_SAN permite acrescentar nomes/IPs, ex.: CERT_SAN="IP:192.168.1.50,DNS:cafe.lan"
 set -eu
+[ "${ENABLE_HTTPS:-false}" = "true" ] || { echo "05-cert: modo HTTP, sem certificados."; exit 0; }
 DIR=/etc/nginx/certs
 mkdir -p "$DIR"
 SAN="DNS:localhost,DNS:cafegest.local,IP:127.0.0.1,IP:::1"

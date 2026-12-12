@@ -3,8 +3,8 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 #   Abrir http://localhost:5173   (frontend com recarregamento automático)
 #
-# O backend reinicia sozinho quando se grava um ficheiro em backend/src. Para voltar ao modo normal (HTTPS em
-# https://localhost:8443): docker compose up -d --build   (sem o segundo ficheiro).
+# O backend reinicia sozinho quando se grava um ficheiro em backend/src. Para voltar ao modo normal
+# (http://localhost:8080): docker compose up -d --build   (sem o segundo ficheiro).
 
 services:
   backend:
