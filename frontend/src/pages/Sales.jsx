@@ -3,7 +3,7 @@ import { get, post } from '../api.js';
 import { Alert, Badge, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad } from '../ui.jsx';
 
 // Registo diário de vendidos e sobras dos produtos de venda direta (pastelaria, etc.)
-export default function Sales() {
+function ProductSales() {
   const [date, setDate] = useState(todayLocal());
   const data = useLoad(() => get(`/sales?date=${date}`), [date]);
   const [rows, setRows] = useState([]);
@@ -43,7 +43,6 @@ export default function Sales() {
 
   return (
     <>
-      <PageHead title="Vendas e sobras" />
       <div className="week-nav">
         <button className="btn small" onClick={() => setDate(addDays(date, -1))}>← Dia anterior</button>
         <input type="date" value={date} max={todayLocal()} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Data" />
@@ -77,6 +76,77 @@ export default function Sales() {
           {rows.length > 0 && <div className="actions sticky-actions"><button className="btn primary big">Guardar o dia</button></div>}
         </form>
       )}
+    </>
+  );
+}
+
+// Pratos vendidos no dia. Com isto sabe-se o lucro por prato e quantos pratos se fazem por semana.
+function DishSales() {
+  const [date, setDate] = useState(todayLocal());
+  const data = useLoad(() => get(`/dish-sales?date=${date}`), [date]);
+  const [rows, setRows] = useState([]);
+  const [msg, setMsg] = useState('');
+  const [kind, setKind] = useState('info');
+
+  useEffect(() => {
+    if (data.data) setRows(data.data.rows.map((r) => ({ recipe_id: r.recipe_id, name: r.name, qty_sold: r.qty_sold ?? '' })));
+  }, [data.data]);
+  const set = (i, v) => setRows(rows.map((r, j) => (j === i ? { ...r, qty_sold: v } : r)));
+
+  async function save(e) {
+    e.preventDefault();
+    const filled = rows.filter((r) => r.qty_sold !== '');
+    if (!filled.length) { setKind('error'); setMsg('Preencha pelo menos um prato.'); return; }
+    try {
+      const r = await post('/dish-sales/bulk', { sale_date: date, rows: filled.map((x) => ({ recipe_id: x.recipe_id, qty_sold: Number(x.qty_sold) })) });
+      setKind('success'); setMsg(`Guardado: ${r.saved} prato(s).`); data.reload();
+    } catch (err) { setKind('error'); setMsg(err.message); }
+  }
+
+  return (
+    <>
+      <div className="week-nav">
+        <button className="btn small" onClick={() => setDate(addDays(date, -1))}>← Dia anterior</button>
+        <input type="date" value={date} max={todayLocal()} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Data" />
+        <button className="btn small" disabled={date >= todayLocal()} onClick={() => setDate(addDays(date, 1))}>Dia seguinte →</button>
+      </div>
+      <Alert kind={kind}>{msg}</Alert>
+      <Loading state={data} />
+      {data.data && (
+        <form onSubmit={save}>
+          {rows.length === 0 ? <p className="card">Ainda não há receitas. Crie-as em "Planeamento e compras".</p> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Prato</th><th>Vendidos</th></tr></thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={r.recipe_id}>
+                      <td data-label="Prato"><strong>{r.name}</strong></td>
+                      <td data-label="Vendidos"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_sold} onChange={(e) => set(i, e.target.value)} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {rows.length > 0 && <div className="actions sticky-actions"><button className="btn primary big">Guardar o dia</button></div>}
+        </form>
+      )}
+    </>
+  );
+}
+
+export default function Sales() {
+  const [tab, setTab] = useState('produtos');
+  return (
+    <>
+      <PageHead title="Vendas e sobras" />
+      <div className="tabs" role="tablist">
+        {[['produtos', 'Produtos'], ['pratos', 'Pratos']].map(([k, t]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
+        ))}
+      </div>
+      {tab === 'produtos' ? <ProductSales /> : <DishSales />}
     </>
   );
 }
