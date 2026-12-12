@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { get, patch, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, UNITS, SelectOther, fmtDateTime, fmtNum, useLoad } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad } from '../ui.jsx';
 
 // Três secções, por ordem de prioridade: por encomendar (agrupadas por fornecedor, para contactar cada
 // um uma só vez), encomendado (à espera) e histórico. Cada encomenda tem um botão de avanço
@@ -14,14 +14,13 @@ export default function Orders() {
   const [kind, setKind] = useState('info');
   const [creating, setCreating] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [receiving, setReceiving] = useState(null);
 
-  async function setStatus(o, status) {
-    const txt = status === 'recebido'
-      ? `Marcar "${o.item_name}" como recebido?${o.product_id ? ' A quantidade entra no stock.' : ''}`
-      : status === 'cancelado' ? `Cancelar a encomenda de "${o.item_name}"?` : null;
-    if (txt && !window.confirm(txt)) return;
+  async function setStatus(o, status, unitPrice) {
+    if (status === 'recebido' && unitPrice === undefined) { setReceiving(o); return; } // pergunta o preço primeiro
+    if (status === 'cancelado' && !window.confirm(`Cancelar a encomenda de "${o.item_name}"?`)) return;
     try {
-      const r = await patch(`/orders/${o.id}/status`, { status });
+      const r = await patch(`/orders/${o.id}/status`, { status, ...(unitPrice ? { unit_price: unitPrice } : {}) });
       setKind('success');
       setMsg(status === 'cancelado' ? `${o.item_name}: encomenda cancelada.` : r.stock_added ? `${o.item_name}: recebido e stock atualizado.` : `${o.item_name}: estado atualizado.`);
       list.reload();
@@ -52,7 +51,7 @@ export default function Orders() {
         <>
           <section className="card">
             <h2>Por encomendar <span className="count">{toOrder.length}</span></h2>
-            {toOrder.length === 0 && <p className="muted">Nada por encomendar. 👍</p>}
+            {toOrder.length === 0 && <p className="muted">Nada por encomendar.</p>}
             {[...groups.entries()].map(([name, g]) => {
               const sup = supplierInfo(g.id);
               return (
@@ -84,13 +83,20 @@ export default function Orders() {
               <div key={o.id} className="order-row dim">
                 <div>
                   <strong>{o.item_name}</strong> <span className="muted">{fmtNum(o.qty)} {o.unit}</span>
-                  <div className="muted small-text">{o.supplier_name || '—'} · {fmtDateTime(o.updated_at)}</div>
+                  <div className="muted small-text">{o.supplier_name || '—'} · {fmtDateTime(o.updated_at)}{o.unit_price != null ? ` · ${fmtEur(o.unit_price)}/${o.unit || 'un'}` : ''}</div>
                 </div>
                 <Badge kind={o.status === 'recebido' ? 'green' : 'gray'}>{o.status === 'recebido' ? 'Recebido' : 'Cancelado'}</Badge>
               </div>
             )))}
           </section>
         </>
+      )}
+      {receiving && (
+        <ReceiveModal
+          order={receiving}
+          onClose={() => setReceiving(null)}
+          onConfirm={(price) => { const o = receiving; setReceiving(null); setStatus(o, 'recebido', price); }}
+        />
       )}
       {creating && (
         <NewOrder
@@ -180,6 +186,27 @@ function NewOrder({ suppliers, onClose, onDone }) {
         </Field>
         <Field label="Nota (opcional)"><input value={f.note} onChange={set('note')} maxLength={255} /></Field>
         <div className="modal-foot"><button type="button" className="btn" onClick={onClose}>Cancelar</button><button className="btn primary">Criar encomenda</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+// Ao receber: preço pago por unidade (opcional). Serve para calcular o custo médio dos ingredientes.
+function ReceiveModal({ order, onClose, onConfirm }) {
+  const [price, setPrice] = useState('');
+  const bad = price.trim() !== '' && !/^\d+([.,]\d{1,3})?$/.test(price.trim());
+  return (
+    <Modal title={`Chegou: ${order.item_name}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!bad) onConfirm(price.trim().replace(',', '.')); }}>
+        <p>{fmtNum(order.qty)} {order.unit}{order.product_id ? ' entram no stock.' : '.'}</p>
+        <Field label={`Preço pago por ${order.unit || 'unidade'} (€, opcional)`}>
+          <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Ex.: 5,20" autoFocus />
+        </Field>
+        {bad && <Alert>Escreva um número, ex.: 5,20</Alert>}
+        <div className="modal-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancelar</button>
+          <button className="btn primary" disabled={bad}>Confirmar receção</button>
+        </div>
       </form>
     </Modal>
   );

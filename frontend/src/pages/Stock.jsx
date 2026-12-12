@@ -126,6 +126,7 @@ export default function Stock() {
 }
 
 function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
+  const { can } = useAuth();
   const isNew = !product.id;
   const [f, setF] = useState({
     name: product.name || '',
@@ -133,6 +134,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     unit: product.unit || 'un',
     track_mode: product.track_mode || 'quantidade',
     order_qty: product.order_qty ?? '',
+    unit_cost: product.unit_cost ?? '',
     qty: '',
     min_qty: product.min_qty ?? 0,
     expiry_date: product.expiry_date || '',
@@ -149,6 +151,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
       name: f.name, category: f.category, unit: f.unit, min_qty: f.min_qty,
       expiry_date: f.expiry_date || null, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
       track_mode: f.track_mode, order_qty: f.order_qty === '' ? null : f.order_qty,
+      ...(can('stats:read') ? { unit_cost: f.unit_cost === '' ? null : f.unit_cost } : {}),
       ...(isNew && f.qty !== '' && f.track_mode === 'quantidade' ? { qty: f.qty } : {}),
     };
     try {
@@ -178,7 +181,10 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
             <Field label="Quantidade mínima"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} /></Field>
           </div>
         )}
-        <Field label="Quantidade habitual de encomenda (opcional)"><input inputMode="decimal" value={f.order_qty} onChange={set('order_qty')} /></Field>
+        <div className="row2">
+          <Field label="Quantidade habitual de encomenda (opcional)"><input inputMode="decimal" value={f.order_qty} onChange={set('order_qty')} /></Field>
+          {can('stats:read') && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
+        </div>
         <div className="row2">
           <Field label="Data de validade"><input type="date" value={f.expiry_date} onChange={set('expiry_date')} /></Field>
           <Field label="Fornecedor">
