@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
-  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, downloadCsv, fmtDate, fmtNum, mondayOf, todayLocal, useLoad, useStored,
+  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, downloadCsv, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, useStored,
 } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 
@@ -206,7 +206,7 @@ function Shopping({ week, canOrder }) {
           {d.covered.length > 0 && (
             <Alert kind="info">{d.covered.length} produto(s) já encomendado(s) e fora da lista. <Link to="/encomendas">Ir para encomendas →</Link></Alert>
           )}
-          {lines.length === 0 ? <p className="card">✅ Nada para comprar.</p> : (
+          {lines.length === 0 ? <p className="card">Nada para comprar.</p> : (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -251,12 +251,15 @@ function Shopping({ week, canOrder }) {
 
 // ---------- Receitas ----------
 function Recipes({ canEdit }) {
+  const { can } = useAuth();
+  const showMoney = can('stats:read');
   const list = useLoad(() => get('/recipes'));
+  const weekly = useLoad(() => get('/recipes/weekly-needs'));
   const [editing, setEditing] = useState(null);
   const [msg, setMsg] = useState('');
 
   async function open(r) {
-    if (!r.id) return setEditing({ name: '', instructions: '', items: [] });
+    if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: '', weekly_portions: '' });
     try { setEditing(await get(`/recipes/${r.id}`)); } catch (e) { setMsg(e.message); }
   }
   async function remove(r) {
@@ -268,20 +271,26 @@ function Recipes({ canEdit }) {
     <>
       <div className="actions tab-actions">
         {canEdit && <button className="btn primary" onClick={() => open({})}>+ Nova receita</button>}
-        {canEdit && <Link to="/assistente?fluxo=receita" className="btn">✨ Criar com o assistente</Link>}
+        {canEdit && <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>}
       </div>
       <Alert kind="info">{msg}</Alert>
       <Loading state={list} />
       {list.data && (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Receita</th><th className="num">Ingredientes</th><th /></tr></thead>
+            <thead><tr><th>Receita</th><th className="num">Ingredientes</th>{showMoney && <><th className="num">Preço</th><th className="num">Custo/dose</th><th className="num">Margem</th><th className="num">Pratos/semana</th></>}<th /></tr></thead>
             <tbody>
-              {list.data.length === 0 && <tr><td colSpan="3" className="muted">Ainda não há receitas.</td></tr>}
+              {list.data.length === 0 && <tr><td colSpan={showMoney ? 7 : 3} className="muted">Ainda não há receitas.</td></tr>}
               {list.data.map((r) => (
                 <tr key={r.id}>
                   <td data-label="Receita"><strong>{r.name}</strong></td>
                   <td data-label="Ingredientes" className="num">{r.n_items}</td>
+                  {showMoney && <>
+                    <td data-label="Preço" className="num">{fmtEur(r.sale_price)}</td>
+                    <td data-label="Custo/dose" className="num">{fmtEur(r.cost_per_dish)}{r.missing_costs > 0 && <span className="muted" title="Faltam custos de alguns ingredientes"> *</span>}</td>
+                    <td data-label="Margem" className="num">{r.margin == null ? '—' : `${fmtNum(r.margin)}%`}</td>
+                    <td data-label="Pratos/semana" className="num">{weeklyOf(weekly.data, r.id)}</td>
+                  </>}
                   <td className="row-actions">
                     <button className="btn small" onClick={() => open(r)}>{canEdit ? 'Editar' : 'Ver'}</button>
                     {canEdit && <button className="btn small danger" onClick={() => remove(r)}>Apagar</button>}
@@ -292,12 +301,55 @@ function Recipes({ canEdit }) {
           </table>
         </div>
       )}
+      <WeeklyNeeds state={weekly} showMoney={showMoney} />
       {editing && <RecipeForm recipe={editing} canEdit={canEdit} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); setMsg(t); list.reload(); }} />}
     </>
   );
 }
 
+const weeklyOf = (d, id) => { const x = d?.recipes?.find((q) => q.recipe_id === id); return x ? `${fmtNum(x.portions)}${x.source === 'estimativa' ? ' (est.)' : ''}` : '—'; };
+
+// Ingredientes que costumam ser precisos por semana. Usa a média das vendas reais de pratos (últimas 4 semanas);
+// enquanto não houver vendas registadas, usa a estimativa de pratos por semana de cada receita.
+function WeeklyNeeds({ state, showMoney }) {
+  const d = state.data;
+  if (!d || d.totals.length === 0) return null;
+  return (
+    <section className="card" style={{ marginTop: '1.5rem' }}>
+      <h2>Ingredientes por semana</h2>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Ingrediente</th><th className="num">Por semana</th><th className="num">Em stock</th><th className="num">Falta</th>{showMoney && <th className="num">Custo/semana</th>}</tr></thead>
+          <tbody>
+            {d.totals.map((t) => (
+              <tr key={t.product_id}>
+                <td data-label="Ingrediente">{t.name}</td>
+                <td data-label="Por semana" className="num">{fmtNum(t.per_week)} {t.unit}</td>
+                <td data-label="Em stock" className="num">{fmtNum(t.stock)} {t.unit}</td>
+                <td data-label="Falta" className="num">{t.missing > 0 ? <Badge kind="red">{fmtNum(t.missing)} {t.unit}</Badge> : <span className="muted">—</span>}</td>
+                {showMoney && <td data-label="Custo/semana" className="num">{fmtEur(t.week_cost)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h3>Por prato</h3>
+      {d.recipes.map((r) => (
+        <details key={r.recipe_id} className="weekly-recipe">
+          <summary><strong>{r.name}</strong> <span className="muted">{fmtNum(r.portions)} pratos/semana ({r.source === 'vendas' ? `média das vendas, ${d.weeks} semanas` : 'estimativa'})</span></summary>
+          <ul className="list">
+            {r.items.map((i) => <li key={i.product_id}><span>{i.name}</span><span className="muted">{fmtNum(i.per_dose)} {i.unit} por dose, {fmtNum(i.per_week)} {i.unit} por semana</span></li>)}
+          </ul>
+        </details>
+      ))}
+    </section>
+  );
+}
+
 function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
+  const { can } = useAuth();
+  const [price, setPrice] = useState(recipe.sale_price ?? '');
+  const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
   const products = useLoad(() => get('/products'));
   const [name, setName] = useState(recipe.name);
   const [instructions, setInstructions] = useState(recipe.instructions || '');
@@ -308,7 +360,7 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
     e.preventDefault();
     setError('');
     try {
-      const body = { name, instructions: instructions || null, items };
+      const body = { name, instructions: instructions || null, items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst };
       if (recipe.id) await put(`/recipes/${recipe.id}`, body); else await post('/recipes', body);
       onSaved('Receita guardada.');
     } catch (err) { setError(err.message); }
@@ -321,6 +373,12 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
         <Field label="Nome"><input value={name} onChange={(e) => setName(e.target.value)} required disabled={!canEdit} /></Field>
+        {can('stats:read') && (
+          <div className="row2">
+            <Field label="Preço de venda (€)"><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} disabled={!canEdit} placeholder="Ex.: 8,50" /></Field>
+            <Field label="Pratos por semana (estimativa)"><input inputMode="numeric" value={weeklyEst} onChange={(e) => setWeeklyEst(e.target.value)} disabled={!canEdit} placeholder="Ex.: 40" /></Field>
+          </div>
+        )}
         <h3>Ingredientes (quantidade por dose)</h3>
         {products.data && items.map((it, idx) => (
           <div className="entry" key={idx}>
