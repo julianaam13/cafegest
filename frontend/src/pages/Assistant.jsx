@@ -33,6 +33,7 @@ export default function Assistant() {
 
   function start(greeting = 'O que quer fazer?') {
     const options = [
+      can('stock:read') && ['Vou cozinhar um prato', cookFlow],
       can('recipes:write') && ['Criar uma receita', recipeFlow],
       can('stock:write') && ['Adicionar um produto ao stock', productFlow],
       can('orders:create') && ['Fazer uma encomenda', orderFlow],
@@ -48,14 +49,14 @@ export default function Assistant() {
       if (l === 'Fazer outra coisa') return start();
       const e = extra.find((x) => x[0] === l);
       if (e) return e[1]();
-      say('Até já! 👋');
+      say('Até já!');
       return null;
     } });
   }
 
   async function guard(fn) {
     setBusy(true);
-    try { await fn(); } catch (e) { say(`⚠️ ${e.message}`); again('Quer tentar outra vez ou fazer outra coisa?'); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { say(e.message); again('Quer tentar outra vez ou fazer outra coisa?'); } finally { setBusy(false); }
   }
 
   // ---------------- Receita ----------------
@@ -77,7 +78,35 @@ export default function Assistant() {
             <IngredientReview
               name={name} initial={r.ingredients} instructions={r.instructions} products={products.filter((p) => p.track_mode !== 'nivel')}
               onCancel={() => { setStep(null); say('Receita cancelada.', 'user'); again('Sem problema. O que quer fazer a seguir?'); }}
-              onSaved={() => { setStep(null); say('Guardar receita', 'user'); again(`✅ Receita "${name}" criada.`, [['Criar outra receita', recipeFlow]]); }}
+              onSaved={() => { setStep(null); say('Guardar receita', 'user'); again(`Receita "${name}" criada.`, [['Criar outra receita', recipeFlow]]); }}
+            />
+          ),
+        });
+      }),
+    });
+  }
+
+  // ---------------- Vou cozinhar um prato ----------------
+  function cookFlow() {
+    say('Que prato vai fazer, e para quantas pessoas? Por exemplo: carne alentejana para 12 pessoas.');
+    ask({
+      kind: 'text', placeholder: 'Ex.: carne alentejana para 12 pessoas', maxLength: 200,
+      onAnswer: (text) => guard(async () => {
+        const r = await post('/assistant/cook', { text });
+        if (r.ai_error) say(r.ai_error);
+        if (r.source === 'nenhuma') {
+          say('Não conheço este prato. Crie a receita primeiro (ingrediente, quantidade por dose) e depois consigo comparar com o stock.');
+          return again('O que quer fazer a seguir?', [['Criar uma receita', recipeFlow]]);
+        }
+        const origem = r.source === 'receita' ? 'a sua receita' : r.source === 'ia' ? 'uma proposta gerada por IA' : 'a base de receitas';
+        say(`Para ${r.name} usei ${origem}. Pode ajustar o número de doses.`);
+        if (r.ignored?.length) say(`Não contam (controlados por nível): ${r.ignored.map((x) => x.name).join(', ')}.`);
+        return ask({
+          kind: 'custom',
+          render: () => (
+            <CookResult
+              result={r} canOrder={can('orders:create')}
+              onDone={(txt) => { setStep(null); say('Fechar', 'user'); again(txt, [['Fazer outro prato', cookFlow]]); }}
             />
           ),
         });
@@ -95,7 +124,7 @@ export default function Assistant() {
         name: p.name, category: p.category, unit: p.unit, track_mode: p.mode,
         ...(p.mode === 'quantidade' ? { min_qty: p.min || 0, ...(p.qty ? { qty: p.qty } : {}) } : {}),
       });
-      again(`✅ "${p.name}" adicionado ao stock.`, [['Adicionar outro produto', productFlow]]);
+      again(`"${p.name}" adicionado ao stock.`, [['Adicionar outro produto', productFlow]]);
     });
     const choiceOrOther = (question, options, key, next, otherText) => {
       say(question);
@@ -150,7 +179,7 @@ export default function Assistant() {
     ask({ kind: 'text', placeholder: 'Ex.: 5', validate: (v) => (okQty(v) ? '' : 'Escreva um número maior que zero.'),
       onAnswer: (qty) => guard(async () => {
         await post('/orders', { items: [{ product_id: item.product_id, item_name: item.item_name, qty: qty.trim(), unit: item.unit }] });
-        again(`✅ Encomenda criada: ${fmtNum(toNum(qty))} ${item.unit} de ${item.name}.`, [['Fazer outra encomenda', orderFlow]]);
+        again(`Encomenda criada: ${fmtNum(toNum(qty))} ${item.unit} de ${item.name}.`, [['Fazer outra encomenda', orderFlow]]);
         say(<Link to="/encomendas">Ir para encomendas →</Link>);
       }) });
   }
@@ -160,9 +189,9 @@ export default function Assistant() {
     guard(async () => {
       const a = await get('/alerts');
       const lines = [];
-      lines.push(a.to_order_count ? `🛒 ${a.to_order_count} encomenda(s) por fazer${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : '🛒 Nada por encomendar.');
-      lines.push(a.low.length ? `📉 Stock baixo: ${a.low.map((p) => p.name).join(', ')}.` : '📉 Nenhum produto abaixo do mínimo.');
-      lines.push(a.expiring.length ? `⏳ A expirar: ${a.expiring.map((p) => p.name).join(', ')}.` : '⏳ Nada a expirar na próxima semana.');
+      lines.push(a.to_order_count ? `${a.to_order_count} encomenda(s) por fazer${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
+      lines.push(a.low.length ? `Stock baixo: ${a.low.map((p) => p.name).join(', ')}.` : 'Nenhum produto abaixo do mínimo.');
+      lines.push(a.expiring.length ? `A expirar: ${a.expiring.map((p) => p.name).join(', ')}.` : 'Nada a expirar na próxima semana.');
       say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}><Link to="/encomendas">Encomendas</Link> · <Link to="/planeamento">Lista de compras</Link></div></>);
       again('Mais alguma coisa?');
     });
@@ -172,18 +201,81 @@ export default function Assistant() {
 
   return (
     <>
-      <PageHead title="✨ Assistente" />
+      <PageHead title="Assistente" />
       <div className="chat card">
         {msgs.map((m) => <div key={m.id} className={`bubble ${m.from}`}>{m.content}</div>)}
         {busy && <div className="bubble bot muted">…</div>}
         {step?.kind === 'choice' && !busy && (
           <div className="chat-options">{step.options.map((o) => <button key={o} className="btn" onClick={() => submitChoice(o)}>{o}</button>)}</div>
         )}
-        {step?.kind === 'text' && !busy && <TextAnswer step={step} onSend={(v) => { say(v, 'user'); setStep(null); step.onAnswer(v); }} onError={(e) => say(`⚠️ ${e}`)} />}
+        {step?.kind === 'text' && !busy && <TextAnswer step={step} onSend={(v) => { say(v, 'user'); setStep(null); step.onAnswer(v); }} onError={(e) => say(e)} />}
         {step?.kind === 'custom' && !busy && step.render()}
         <div ref={endRef} />
       </div>
     </>
+  );
+}
+
+// Resultado de "vou cozinhar": o que é preciso, o que há em stock e o que falta comprar.
+function CookResult({ result, canOrder, onDone }) {
+  const [portions, setPortions] = useState(String(result.portions));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const n = Math.max(1, Math.min(500, Math.round(toNum(portions)) || 1));
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const rows = result.items.map((i) => {
+    const need = r3(i.qty * n);
+    if (i.status === 'rever_unidade') return { ...i, need, missing: null, state: 'unidade' };
+    if (i.status === 'sem_produto') return { ...i, need, missing: need, state: 'novo' };
+    const missing = r3(Math.max(0, need - i.stock));
+    return { ...i, need, missing, state: missing > 0 ? 'falta' : 'ok' };
+  });
+  const toBuy = rows.filter((x) => x.state === 'falta' || x.state === 'novo');
+
+  async function order() {
+    setBusy(true); setError('');
+    try {
+      await post('/orders', { items: toBuy.map((x) => (x.product_id
+        ? { product_id: x.product_id, qty: x.missing, unit: x.unit }
+        : { item_name: x.name, qty: x.missing, unit: x.unit })) });
+      onDone(`Encomenda criada com ${toBuy.length} item(ns) em falta para ${result.name}.`);
+    } catch (e) { setError(e.message); setBusy(false); }
+  }
+
+  return (
+    <div className="review">
+      <div className="entry">
+        <strong>{result.name}</strong>
+        <span className="muted">para</span>
+        <input className="qty" type="number" min="1" max="500" value={portions} onChange={(e) => setPortions(e.target.value)} aria-label="Número de doses" />
+        <span className="muted">pessoas</span>
+      </div>
+      <div className="table-wrap">
+        <table className="cook-table">
+          <thead><tr><th>Ingrediente</th><th className="num">Preciso</th><th className="num">Tenho</th><th className="num">Falta</th></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.name}>
+                <td data-label="Ingrediente">{x.name}</td>
+                <td data-label="Preciso" className="num">{fmtNum(x.need)} {x.unit}</td>
+                <td data-label="Tenho" className="num">{x.state === 'novo' ? <span className="muted">não está no stock</span> : `${fmtNum(x.stock)} ${x.unit}`}</td>
+                <td data-label="Falta" className="num">
+                  {x.state === 'ok' && <span className="muted">tenho que chegue</span>}
+                  {x.state === 'unidade' && <span className="muted">rever unidade</span>}
+                  {(x.state === 'falta' || x.state === 'novo') && <strong>{fmtNum(x.missing)} {x.unit}</strong>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>{toBuy.length === 0 ? 'Tem tudo o que é preciso.' : `Falta comprar ${toBuy.length} ingrediente(s).`}</p>
+      <Alert>{error}</Alert>
+      <div className="actions">
+        {canOrder && toBuy.length > 0 && <button className="btn primary" onClick={order} disabled={busy}>{busy ? 'A criar…' : 'Encomendar o que falta'}</button>}
+        <button className="btn" onClick={() => onDone('Feito.')} disabled={busy}>Fechar</button>
+      </div>
+    </div>
   );
 }
 
