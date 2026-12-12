@@ -117,11 +117,13 @@ export function Bar({ value, max, kind = 'blue' }) {
   return <div className="bar"><div className={`bar-fill ${kind}`} style={{ width: `${pct}%` }} /></div>;
 }
 
+export const fmtEur = (n) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' }));
+
 export const roleLabel = (role) => (role === 'gerente' ? 'Gerente' : 'Gestor de stock');
 
 export const UNITS = ['un', 'kg', 'g', 'l', 'ml', 'cx', 'pacote', 'saco', 'garrafa', 'lata'];
 export const DEFAULT_CATEGORIES = ['Mercearia', 'Laticínios', 'Frescos', 'Cafés e bebidas', 'Padaria', 'Pastelaria', 'Congelados', 'Limpeza'];
-export const DEFAULT_SEASONS = ['Natal', 'Páscoa', 'Dia dos Namorados', 'Carnaval', 'Santos Populares', 'Dia de Todos os Santos'];
+export const DEFAULT_SEASONS = ['Natal', 'Ano Novo', 'Páscoa', 'Dia dos Namorados', 'Carnaval', 'Santos Populares', 'Dia de Todos os Santos'];
 
 // Menu com uma lista de opções + "Outro…", que abre um campo para escrever uma nova.
 // Se o valor atual não está na lista, mostra-o como "Outro" já preenchido.

@@ -37,7 +37,7 @@ export default function Seasonal() {
       <PageHead title="Épocas festivas">
         {seasons.data?.length > 0 && (
           <select value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Época">
-            {seasons.data.map((s) => <option key={s}>{s}</option>)}
+            {[...new Set([...seasons.data, 'Natal', 'Ano Novo', 'Páscoa'])].map((s) => <option key={s}>{s}</option>)}
           </select>
         )}
         <button className="btn" onClick={exportCsv} disabled={!records.data?.length}>Exportar (Excel)</button>
