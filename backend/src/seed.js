@@ -17,6 +17,13 @@ function mulberry32(seed) {
 
 const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
+// Ano Novo (2024 e 2025)
+const NEW_YEAR = [
+  ['Ano Novo', 2024, 'Bolo-rei', 6, 5, 1], ['Ano Novo', 2025, 'Bolo-rei', 6, 6, 0],
+  ['Ano Novo', 2024, 'Sonhos', 50, 42, 8], ['Ano Novo', 2025, 'Sonhos', 55, 50, 5],
+  ['Ano Novo', 2024, 'Filhós', 40, 31, 9], ['Ano Novo', 2025, 'Filhós', 40, 38, 2],
+];
+
 export async function seedAll(db, config, logger) {
   await seedUsers(db, config, logger);
   if (config.seedDemo) {
@@ -25,6 +32,14 @@ export async function seedAll(db, config, logger) {
       await seedDemoData(db, config, logger);
     } else {
       logger.info('seed_skipped', { reason: 'já existem produtos' });
+      // bases já existentes: acrescenta o histórico de Ano Novo se ainda não houver
+      const [{ n: ny }] = await db.query("SELECT COUNT(*) AS n FROM seasonal_records WHERE season = 'Ano Novo'");
+      if (Number(ny) === 0) {
+        for (const row of NEW_YEAR) {
+          await db.query('INSERT INTO seasonal_records (season, year, product_name, bought, sold, leftover) VALUES (?, ?, ?, ?, ?, ?)', row);
+        }
+        logger.info('seed_new_year_added', {});
+      }
     }
   }
 }
@@ -58,6 +73,7 @@ async function seedUsers(db, config, logger) {
   const sync = !!config.seedDemo;
   await ensureUser(db, logger, { username: 'gerente', name: 'Gerente', password: config.passwords.gerente, role: 'gerente' }, { sync });
   await ensureUser(db, logger, { username: 'stock', name: 'Gestor de stock', password: config.passwords.stock, role: 'funcionario' }, { sync });
+  logger.info('accounts_ready', { users: ['gerente', 'stock'], passwords_from_env: sync });
 }
 
 async function seedDemoData(db, config, logger) {
@@ -110,13 +126,20 @@ async function seedDemoData(db, config, logger) {
       ['Bola de Berlim', 'Pastelaria', 'un', 10, 8, 1, PAD, 1],
       ['Bolo de arroz', 'Pastelaria', 'un', 15, 10, 2, PAD, 1],
     ];
+    // Custo médio por unidade (EUR), valores de demonstração
+    const COST = {
+      'Açúcar': 1.1, 'Farinha de trigo': 0.9, 'Arroz': 1.4, 'Massa esparguete': 1.3, 'Atum em lata': 1.2, 'Azeite': 6.5, 'Sal': 0.5,
+      'Leite': 0.85, 'Manteiga': 9.5, 'Queijo fatiado': 9, 'Fiambre': 8, 'Natas': 3.2, 'Ovos': 0.25, 'Café em grão': 14, 'Chocolate em pó': 7,
+      'Sumo de laranja': 2.4, 'Tomate': 1.9, 'Alface': 0.8, 'Cebola': 1.1, 'Batata': 0.9, 'Frango': 5.2, 'Legumes para sopa': 1.8,
+      'Pão de forma': 0.2, 'Pão': 0.18, 'Pastel de nata': 0.45, 'Croissant': 0.4, 'Bola de Berlim': 0.5, 'Bolo de arroz': 0.4,
+    };
     const pid = {};
     const LEVEL_PRODUCTS = new Set(['Açúcar', 'Sal']); // controlados por nível (há / pouco / acabou)
     for (const [name, cat, unit, qty, min, expDays, sup, forSale] of products) {
       const exp = expDays === null ? null : addDays(today, expDays);
       const r = await q(
-        'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [name, cat, unit, LEVEL_PRODUCTS.has(name) ? 0 : qty, LEVEL_PRODUCTS.has(name) ? 0 : min, exp, sup, forSale, LEVEL_PRODUCTS.has(name) ? 'nivel' : 'quantidade'],
+        'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [name, cat, unit, LEVEL_PRODUCTS.has(name) ? 0 : qty, LEVEL_PRODUCTS.has(name) ? 0 : min, exp, sup, forSale, LEVEL_PRODUCTS.has(name) ? 'nivel' : 'quantidade', COST[name] ?? null],
       );
       pid[name] = r.insertId;
       if (LEVEL_PRODUCTS.has(name)) continue;
@@ -134,9 +157,11 @@ async function seedDemoData(db, config, logger) {
       'Sopa de legumes': [['Legumes para sopa', 0.2], ['Batata', 0.1], ['Azeite', 0.01]],
       'Esparguete com atum': [['Massa esparguete', 0.1], ['Atum em lata', 1], ['Tomate', 0.1], ['Azeite', 0.02], ['Cebola', 0.03]],
     };
+    // preço de venda do prato (EUR) e estimativa de pratos por semana
+    const DISH = { 'Tosta mista': [3.2, 60], 'Sandes de atum': [3.5, 40], 'Arroz de frango': [8.5, 55], 'Sopa de legumes': [2.2, 70], 'Esparguete com atum': [7.5, 35] };
     const rid = {};
     for (const [name, items] of Object.entries(recipes)) {
-      const r = await q('INSERT INTO recipes (name) VALUES (?)', [name]);
+      const r = await q('INSERT INTO recipes (name, sale_price, weekly_portions) VALUES (?, ?, ?)', [name, DISH[name][0], DISH[name][1]]);
       rid[name] = r.insertId;
       for (const [prod, qty] of items) {
         await q('INSERT INTO recipe_items (recipe_id, product_id, qty) VALUES (?, ?, ?)', [r.insertId, pid[prod], qty]);
@@ -176,6 +201,18 @@ async function seedDemoData(db, config, logger) {
       }
     }
 
+    // Pratos vendidos nos últimos 30 dias (reproduzíveis)
+    const dishRand = mulberry32(77);
+    for (let d = 30; d >= 1; d--) {
+      const date = addDays(today, -d);
+      const dow = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+      if (dow >= 6) continue; // domingo fechado
+      for (const [name, [, weekly]] of Object.entries(DISH)) {
+        const sold = Math.round((weekly / 6) * weekdayFactor[dow] * (0.7 + dishRand() * 0.6));
+        await q('INSERT INTO dish_sales (recipe_id, sale_date, qty_sold) VALUES (?, ?, ?)', [rid[name], date, sold]);
+      }
+    }
+
     // Histórico sazonal (os valores de 2025 seguem o exemplo do documento do projeto)
     const seasonal = [
       ['Natal', 2023, 'Bolo-rei', 12, 10, 2], ['Natal', 2024, 'Bolo-rei', 11, 9, 2], ['Natal', 2025, 'Bolo-rei', 10, 8, 2],
@@ -184,6 +221,7 @@ async function seedDemoData(db, config, logger) {
       ['Natal', 2023, 'Sonhos', 80, 70, 10], ['Natal', 2024, 'Sonhos', 90, 80, 10], ['Natal', 2025, 'Sonhos', 100, 85, 15],
       ['Páscoa', 2024, 'Folar', 30, 26, 4], ['Páscoa', 2025, 'Folar', 28, 28, 0],
       ['Páscoa', 2024, 'Pão de ló', 8, 6, 2], ['Páscoa', 2025, 'Pão de ló', 8, 7, 1],
+      ...NEW_YEAR,
     ];
     for (const row of seasonal) {
       await q('INSERT INTO seasonal_records (season, year, product_name, bought, sold, leftover) VALUES (?, ?, ?, ?, ?, ?)', row);

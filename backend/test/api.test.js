@@ -257,6 +257,7 @@ test('seed (demonstração): repõe a palavra-passe do .env, reativa e desbloque
     if (/SELECT id, password_hash FROM users/.test(sql)) return [{ id: 7, password_hash: bcrypt.hashSync('outra-antiga', 4) }];
     if (/^UPDATE users SET password_hash/.test(sql)) { updates.push(params); return { affectedRows: 1 }; }
     if (/COUNT\(\*\) AS n FROM products/.test(sql)) return [{ n: 1 }];
+    if (/COUNT\(\*\) AS n FROM seasonal_records/.test(sql)) return [{ n: 1 }];
     return [];
   } };
   const config = { seedDemo: true, passwords: { gerente: 'gerente123', stock: 'stock123' }, timezone: 'Europe/Lisbon' };
