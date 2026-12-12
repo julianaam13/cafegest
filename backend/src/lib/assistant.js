@@ -22,6 +22,7 @@ const LOCAL = [
   { keys: ['salada'], ing: [['Alface', 80, 'g'], ['Tomate', 80, 'g'], ['Cebola', 20, 'g'], ['Atum em lata', 0.5, 'un'], ['Azeite', 15, 'ml']] },
   { keys: ['hamburguer', 'hambúrguer'], ing: [['Carne picada', 150, 'g'], ['Pão de hambúrguer', 1, 'un'], ['Queijo fatiado', 20, 'g'], ['Alface', 20, 'g'], ['Tomate', 30, 'g']] },
   { keys: ['frango grelhado', 'frango assado', 'frango'], ing: [['Frango', 300, 'g'], ['Batata', 200, 'g'], ['Azeite', 15, 'ml'], ['Alface', 30, 'g']] },
+  { keys: ['carne de porco a alentejana', 'porco a alentejana', 'carne a alentejana', 'carne alentejana', 'alentejana'], ing: [['Carne de porco', 150, 'g'], ['Amêijoas', 120, 'g'], ['Batata', 200, 'g'], ['Cebola', 40, 'g'], ['Azeite', 20, 'ml'], ['Coentros', 5, 'g']] },
   { keys: ['feijoada'], ing: [['Feijão', 120, 'g'], ['Chouriço', 50, 'g'], ['Carne de porco', 120, 'g'], ['Cebola', 40, 'g'], ['Arroz', 80, 'g']] },
   { keys: ['carbonara', 'massa carbonara'], ing: [['Massa esparguete', 100, 'g'], ['Ovos', 1, 'un'], ['Natas', 60, 'ml'], ['Bacon', 50, 'g']] },
   { keys: ['pudim', 'mousse'], ing: [['Ovos', 1, 'un'], ['Leite', 100, 'ml'], ['Açúcar', 40, 'g']] },
