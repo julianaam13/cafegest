@@ -25,7 +25,7 @@ const NAV = [
   ['/vendas', 'Vendas', 'sales:read'],
   ['/estatisticas', 'Estatísticas', 'stats:read'],
   ['/sazonais', 'Épocas festivas', 'seasonal:read'],
-  ['/assistente', '✨ Assistente', null],
+  ['/assistente', 'Assistente', null],
 ];
 const ADMIN = ['/administracao', 'Administração', 'users:manage']; // fica sozinho, no fundo da coluna
 
@@ -42,7 +42,7 @@ export default function App() {
     <div className="shell">
       <header className="topbar">
         <button className="icon menu-btn" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
-        <strong className="brand">☕ CafeGest</strong>
+        <strong className="brand">CafeGest</strong>
         <span className="spacer" />
         <NavLink to="/conta" className="who" onClick={() => setOpen(false)}>
           {user.name} <small>({roleLabel(user.role)})</small>

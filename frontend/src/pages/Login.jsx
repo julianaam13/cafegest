@@ -24,7 +24,7 @@ export default function Login() {
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <h1>☕ CafeGest</h1>
+        <h1>CafeGest</h1>
         <p className="muted">Inicie sessão para continuar</p>
         <Alert kind="info">{notice}</Alert>
         <Alert>{error}</Alert>

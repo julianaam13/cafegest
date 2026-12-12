@@ -17,14 +17,14 @@ export default function Dashboard() {
         <Link to="/stock" className="btn">Registar entrada/saída</Link>
         <Link to="/vendas" className="btn">Registar vendas</Link>
         {can('plan:write') && <Link to="/planeamento" className="btn">Planear a semana</Link>}
-        <Link to="/assistente" className="btn">✨ Assistente</Link>
+        <Link to="/assistente" className="btn">Assistente</Link>
       </div>
       <Loading state={alerts} />
       {a && (
         <div className="grid">
           <section className="card">
             <h2>Por encomendar <span className="count">{a.to_order_count}</span></h2>
-            {a.to_order.length === 0 ? <p className="muted">Nada por encomendar. 👍</p> : (
+            {a.to_order.length === 0 ? <p className="muted">Nada por encomendar.</p> : (
               <ul className="list">
                 {a.to_order.map((o) => (
                   <li key={o.id}>
@@ -41,7 +41,7 @@ export default function Dashboard() {
 
           <section className="card">
             <h2>Stock baixo <span className="count">{a.low.length}</span></h2>
-            {a.low.length === 0 ? <p className="muted">Tudo acima do mínimo. 👍</p> : (
+            {a.low.length === 0 ? <p className="muted">Tudo acima do mínimo.</p> : (
               <ul className="list">
                 {a.low.map((p) => (
                   <li key={p.id}>

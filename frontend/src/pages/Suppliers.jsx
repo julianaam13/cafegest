@@ -27,7 +27,7 @@ export default function Suppliers() {
           {list.data.map((s) => (
             <section className="card" key={s.id}>
               <h2>{s.name}</h2>
-              <p>📞 {s.phone || '—'}<br />✉️ {s.email || '—'}</p>
+              <p>Tel.: {s.phone || '—'}<br />Email: {s.email || '—'}</p>
               <p><strong>Entregas:</strong> {s.delivery_days || '—'}{s.delivery_hours ? ` (${s.delivery_hours})` : ''}</p>
               <p className="muted">{s.n_products} produto(s) associado(s){s.notes ? ` · ${s.notes}` : ''}</p>
               <div className="actions">

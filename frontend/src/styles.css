@@ -1,30 +1,27 @@
 :root {
-  /* Paleta inspirada no Café dos Mogos: verde-floresta escuro (#182019), creme quente e dourado. */
-  --bg: #f5f1e6;
-  --card: #fffdf7;
-  --text: #1a2218;
-  --muted: #66705f;
-  --line: #e2dcc9;
-  --header: #182019;          /* barra de topo */
-  --header-text: #f5f1e6;
-  --accent: #c9993f;          /* dourado: realces */
-  --brand: #35603f;           /* botões principais, menu ativo, separadores */
-  --brand-dark: #264a30;
+  --bg: #f6f3ee;
+  --card: #ffffff;
+  --text: #2b2420;
+  --muted: #7a6f66;
+  --line: #e4ddd3;
+  --brand: #7b4a2b;
+  --brand-dark: #5e3820;
+  --header: var(--brand);
+  --header-text: #ffffff;
   --on-brand: #ffffff;
-  --blue: #3f6f7a;
-  --green: #3f7d4e;
-  --orange: #c98a2b;
-  --red: #b3402e;
-  --gray: #8b8f84;
   --on-badge: #ffffff;
+  --blue: #2f6db5;
+  --green: #2e8b57;
+  --orange: #d9822b;
+  --red: #c0392b;
+  --gray: #8d8d8d;
   --radius: 10px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101611; --card: #182019; --text: #efe9d8; --muted: #a3ad9c; --line: #2c372d;
-    --header: #0b100c; --header-text: #efe9d8; --accent: #d9ab55;
-    --brand: #7ab887; --brand-dark: #95cba0; --on-brand: #0d150e;
-    --blue: #7fb5c2; --green: #6cc486; --orange: #e8a94f; --red: #ef8070; --gray: #7c8479; --on-badge: #0d150e;
+    --bg: #1d1916; --card: #2a2420; --text: #f1ebe4; --muted: #b0a498; --line: #433a33;
+    --brand: #c98b5b; --brand-dark: #d9a073;
+    --blue: #6aa5ea; --green: #5cc58a; --orange: #f0a259; --red: #ef7a6c;
   }
 }
 
@@ -40,7 +37,7 @@ h3 { font-size: 1rem; margin: .8rem 0 .4rem; }
 /* Layout */
 /* A coluna da esquerda não mexe: só o conteúdo faz scroll */
 .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
-.topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: .75rem; padding: .6rem 1rem; background: var(--header); color: var(--header-text); border-bottom: 3px solid var(--accent); z-index: 20; }
+.topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: .75rem; padding: .6rem 1rem; background: var(--header); color: var(--header-text); z-index: 20; }
 .topbar .brand { font-size: 1.15rem; white-space: nowrap; }
 .topbar .btn { white-space: nowrap; }
 .topbar .who { color: var(--header-text); text-decoration: none; font-weight: 600; }
@@ -55,7 +52,7 @@ h3 { font-size: 1rem; margin: .8rem 0 .4rem; }
 .content-inner { max-width: 1200px; margin: 0 auto; }
 
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1rem; }
-.actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
 .sticky-actions { margin: 1rem 0; }
 
 /* Cartões e grelhas */
@@ -183,7 +180,8 @@ tr.warn td { background: color-mix(in srgb, var(--orange) 12%, transparent); }
 .sidebar .nav-admin { margin-top: auto; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: .9rem; }
 
 /* ---- Início: atalhos numa linha por cima ---- */
-.shortcuts { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .6rem; margin-bottom: 1.5rem; }
+.shortcuts .btn { text-align: center; }
 
 /* ---- Stock: etiqueta "Baixo" à esquerda do número, em espaço fixo ---- */
 .qty-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: .5rem; }
@@ -212,10 +210,11 @@ input::placeholder { color: var(--muted); opacity: .7; }
 .order-row.dim { opacity: .65; }
 
 /* ---- Assistente ---- */
-.chat { display: flex; flex-direction: column; gap: .6rem; max-width: 760px; }
+.chat { display: flex; flex-direction: column; gap: .8rem; max-width: 760px; padding: 1.25rem; }
 .bubble { max-width: 85%; padding: .6rem .85rem; border-radius: 14px; background: var(--bg); align-self: flex-start; }
 .bubble.user { align-self: flex-end; background: var(--brand); color: var(--on-brand); }
-.chat-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.chat-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem; margin-top: .5rem; }
+.chat-options .btn { text-align: left; }
 .chat-input { display: flex; gap: .5rem; }
 .chat-input input { flex: 1; }
 .review { border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; }
@@ -234,5 +233,13 @@ input::placeholder { color: var(--muted); opacity: .7; }
 .menu-item.danger { color: var(--red); }
 
 /* ---- Separadores: afastar o conteúdo ---- */
-.tab-actions { margin-bottom: 1.25rem; }
+.tab-actions { margin-bottom: 1.5rem; gap: .75rem; }
 .tabs { margin-bottom: 1.25rem; }
+
+/* ---- Consumo semanal (receitas) ---- */
+.weekly-recipe { border-top: 1px solid var(--line); padding: .6rem 0; }
+.weekly-recipe summary { cursor: pointer; display: flex; gap: .6rem; flex-wrap: wrap; align-items: baseline; }
+.weekly-recipe .list { margin-top: .5rem; }
+.tabs-inline { display: flex; gap: .5rem; margin-bottom: 1.25rem; }
+.tabs-inline .btn.active { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.cook-table .num { white-space: nowrap; }
