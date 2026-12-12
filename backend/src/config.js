@@ -35,8 +35,8 @@ export function loadConfig(env = process.env) {
     },
     logDir: env.LOG_DIR || './logs',
     maxFailedLogins: num(env.MAX_FAILED_LOGINS, 5),
-    lockMinutes: num(env.LOCK_MINUTES, 15),
-    loginRateLimit: num(env.LOGIN_RATE_LIMIT, 20), // pedidos de login por IP / 15 min
+    lockMinutes: num(env.LOCK_MINUTES, 1), // bloqueio curto: o suficiente para travar tentativas em massa
+    loginRateLimit: num(env.LOGIN_RATE_LIMIT, 15), // pedidos de login por IP / minuto
     apiRateLimit: num(env.API_RATE_LIMIT, 600), // pedidos por IP / minuto
   };
 

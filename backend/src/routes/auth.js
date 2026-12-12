@@ -14,7 +14,7 @@ export default function authRoutes({ db, config, audit, authenticate }) {
   const r = Router();
 
   const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: 60 * 1000,
     limit: config.loginRateLimit,
     standardHeaders: true,
     legacyHeaders: false,
