@@ -44,6 +44,9 @@ export function loadConfig(env = process.env) {
   if (config.jwtSecret === DEFAULT_JWT_SECRET || config.jwtSecret.length < 32 || /demo|mude-me/i.test(config.jwtSecret)) {
     config.warnings.push('JWT_SECRET é fraco ou de demonstração: gere um valor aleatório (ex.: openssl rand -hex 32).');
   }
+  if (config.passwords.gerente === 'gerente123' || config.passwords.stock === 'stock123') {
+    config.warnings.push('Palavras-passe de demonstração (gerente123/stock123) em uso: servem só para testes. Defina GERENTE_PASSWORD e STOCK_PASSWORD no .env.');
+  }
   if (config.seedDemo) {
     config.warnings.push('SEED_DEMO=true: contas e dados de demonstração ativos. Não use assim em produção.');
   }

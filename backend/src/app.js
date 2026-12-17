@@ -18,6 +18,8 @@ import salesRoutes from './routes/sales.js';
 import seasonalRoutes from './routes/seasonal.js';
 import assistantRoutes from './routes/assistant.js';
 import dishRoutes from './routes/dishes.js';
+import apiKeyRoutes from './routes/apikeys.js';
+import purchaseRoutes from './routes/purchases.js';
 
 export function createApp({ db, config, logger }) {
   const app = express();
@@ -75,6 +77,8 @@ export function createApp({ db, config, logger }) {
   // --- A partir daqui é obrigatório ter sessão ---
   api.use(authenticate);
   api.use(userRoutes(ctx));
+  api.use(apiKeyRoutes(ctx));
+  api.use(purchaseRoutes(ctx));
   api.use(productRoutes(ctx));
   api.use(supplierRoutes(ctx));
   api.use(recipeRoutes(ctx));

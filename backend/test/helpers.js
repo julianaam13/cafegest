@@ -45,10 +45,10 @@ export async function startApp({ handler }) {
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/api`;
 
-  async function call(method, path, { token, body, raw } = {}) {
+  async function call(method, path, { token, body, raw, apiKey } = {}) {
     const res = await fetch(base + path, {
       method,
-      headers: { ...(body !== undefined || raw ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body !== undefined || raw ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(apiKey ? { 'X-API-Key': apiKey } : {}) },
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
     });
     const data = await res.json().catch(() => null);
