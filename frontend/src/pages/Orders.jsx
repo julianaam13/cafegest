@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { get, patch, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Alert, Badge, Field, Loading, Modal, PageHead, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad } from '../ui.jsx';
+import { fmtQty } from '../lib/units.js';
 
 // Três secções, por ordem de prioridade: por encomendar (agrupadas por fornecedor, para contactar cada
 // um uma só vez), encomendado (à espera) e histórico. Cada encomenda tem um botão de avanço
@@ -15,16 +16,22 @@ export default function Orders() {
   const [creating, setCreating] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [receiving, setReceiving] = useState(null);
+  const [priceWarn, setPriceWarn] = useState(null); // { price, reasons } quando o servidor estranha o preço
 
-  async function setStatus(o, status, unitPrice) {
-    if (status === 'recebido' && unitPrice === undefined) { setReceiving(o); return; } // pergunta o preço primeiro
+  async function setStatus(o, status, unitPrice, confirmPrice = false) {
+    if (status === 'recebido' && unitPrice === undefined) { setPriceWarn(null); setReceiving(o); return; } // pergunta o preço primeiro
     if (status === 'cancelado' && !window.confirm(`Cancelar a encomenda de "${o.item_name}"?`)) return;
     try {
-      const r = await patch(`/orders/${o.id}/status`, { status, ...(unitPrice ? { unit_price: unitPrice } : {}) });
+      const r = await patch(`/orders/${o.id}/status`, { status, ...(unitPrice ? { unit_price: unitPrice } : {}), ...(confirmPrice ? { confirm_price: true } : {}) });
+      setReceiving(null); setPriceWarn(null);
       setKind('success');
       setMsg(status === 'cancelado' ? `${o.item_name}: encomenda cancelada.` : r.stock_added ? `${o.item_name}: recebido e stock atualizado.` : `${o.item_name}: estado atualizado.`);
       list.reload();
-    } catch (e) { setKind('error'); setMsg(e.message); }
+    } catch (e) {
+      if (e.details?.code === 'PRICE_CONFIRM') { setPriceWarn({ price: unitPrice, reasons: e.details.reasons }); setReceiving(o); return; }
+      if (status === 'recebido') { setPriceWarn(null); setReceiving(o); setKind('error'); setMsg(e.message); return; }
+      setKind('error'); setMsg(e.message);
+    }
   }
 
   const all = list.data || [];
@@ -94,8 +101,9 @@ export default function Orders() {
       {receiving && (
         <ReceiveModal
           order={receiving}
-          onClose={() => setReceiving(null)}
-          onConfirm={(price) => { const o = receiving; setReceiving(null); setStatus(o, 'recebido', price); }}
+          warn={priceWarn}
+          onClose={() => { setReceiving(null); setPriceWarn(null); }}
+          onConfirm={(price, sure) => { setStatus(receiving, 'recebido', price, sure); }}
         />
       )}
       {creating && (
@@ -114,7 +122,7 @@ function OrderRow({ o, onStatus, showSupplier }) {
   return (
     <div className="order-row">
       <div>
-        <strong>{o.item_name}</strong> <span className="muted">{fmtNum(o.qty)} {o.unit}</span>
+        <strong>{o.item_name}</strong> <span className="muted">{fmtQty(o.qty, o.unit)}</span>
         {showSupplier && <span className="muted small-text"> · {o.supplier_name || 'sem fornecedor'}</span>}
         {o.note && <div className="muted small-text">{o.note}</div>}
       </div>
@@ -192,20 +200,28 @@ function NewOrder({ suppliers, onClose, onDone }) {
 }
 
 // Ao receber: preço pago por unidade (opcional). Serve para calcular o custo médio dos ingredientes.
-function ReceiveModal({ order, onClose, onConfirm }) {
-  const [price, setPrice] = useState('');
-  const bad = price.trim() !== '' && !/^\d+([.,]\d{1,3})?$/.test(price.trim());
+function ReceiveModal({ order, warn, onClose, onConfirm }) {
+  const [price, setPrice] = useState(warn?.price ?? '');
+  const clean = price.trim().replace(',', '.');
+  const bad = clean !== '' && !/^\d+(\.\d{1,3})?$/.test(clean);
+  const sure = !!warn && clean === String(warn.price); // o mesmo preço que o servidor estranhou
   return (
     <Modal title={`Chegou: ${order.item_name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!bad) onConfirm(price.trim().replace(',', '.')); }}>
-        <p>{fmtNum(order.qty)} {order.unit}{order.product_id ? ' entram no stock.' : '.'}</p>
+      <form onSubmit={(e) => { e.preventDefault(); if (!bad) onConfirm(clean, sure); }}>
+        <p>{fmtQty(order.qty, order.unit)}{order.product_id ? ' entram no stock.' : '.'}</p>
+        {sure && (
+          <Alert kind="info">
+            {warn.reasons.map((r) => <div key={r}>{r}</div>)}
+            <div>Corrija o preço, ou confirme se está certo.</div>
+          </Alert>
+        )}
         <Field label={`Preço pago por ${order.unit || 'unidade'} (€, opcional)`}>
           <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Ex.: 5,20" autoFocus />
         </Field>
         {bad && <Alert>Escreva um número, ex.: 5,20</Alert>}
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
-          <button className="btn primary" disabled={bad}>Confirmar receção</button>
+          <button className="btn primary" disabled={bad}>{sure ? 'Confirmar mesmo assim' : 'Confirmar receção'}</button>
         </div>
       </form>
     </Modal>

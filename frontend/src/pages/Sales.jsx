@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { Alert, Badge, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad } from '../ui.jsx';
 
@@ -11,8 +11,8 @@ function ProductSales() {
   const [kind, setKind] = useState('info');
 
   useEffect(() => {
-    if (data.data) setRows(data.data.rows.map((r) => ({
-      product_id: r.product_id, name: r.name, qty_sold: r.qty_sold ?? '', qty_leftover: r.qty_leftover ?? '',
+    if (data.data) setRows([...data.data.rows].sort((a, b) => (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt') || a.name.localeCompare(b.name, 'pt')).map((r) => ({
+      product_id: r.product_id, name: r.name, category: r.category || 'Outros', qty_sold: r.qty_sold ?? '', qty_leftover: r.qty_leftover ?? '',
       // "Recebido": o guardado; se não houver, o que chegou nesse dia segundo as encomendas
       qty_received: r.qty_received ?? r.arrived_qty ?? '', prev_leftover: r.prev_leftover ?? null, from_order: r.qty_received == null && r.arrived_qty != null,
     })));
@@ -52,13 +52,17 @@ function ProductSales() {
       <Loading state={data} />
       {data.data && (
         <form onSubmit={save}>
-          {rows.length === 0 ? <p className="card">Ainda não há produtos de venda direta. Em "Stock", edite um produto e marque "Produto vendido diretamente".</p> : (
+          {rows.length === 0 ? <p className="card">Ainda não há produtos de venda direta. Em "Stock", edite um produto e marque "Aparece em Vendas".</p> : (
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Produto</th><th>Recebido</th><th>Disponível</th><th>Vendidos</th><th>Sobras</th></tr></thead>
                 <tbody>
                   {rows.map((r, i) => (
-                    <tr key={r.product_id}>
+                    <Fragment key={r.product_id}>
+                    {(i === 0 || rows[i - 1].category !== r.category) && (
+                      <tr className="group-row"><th colSpan="5" scope="colgroup">{r.category}</th></tr>
+                    )}
+                    <tr>
                       <td data-label="Produto"><strong>{r.name}</strong></td>
                       <td data-label="Recebido">
                         <input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_received} onChange={(e) => set(i, 'qty_received', e.target.value)} placeholder="—" />
@@ -68,6 +72,7 @@ function ProductSales() {
                       <td data-label="Vendidos"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_sold} onChange={(e) => set(i, 'qty_sold', e.target.value)} /></td>
                       <td data-label="Sobras"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_leftover} onChange={(e) => set(i, 'qty_leftover', e.target.value)} /></td>
                     </tr>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -89,7 +94,7 @@ function DishSales() {
   const [kind, setKind] = useState('info');
 
   useEffect(() => {
-    if (data.data) setRows(data.data.rows.map((r) => ({ recipe_id: r.recipe_id, name: r.name, qty_sold: r.qty_sold ?? '' })));
+    if (data.data) setRows([...data.data.rows].sort((a, b) => (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt') || a.name.localeCompare(b.name, 'pt')).map((r) => ({ recipe_id: r.recipe_id, name: r.name, qty_sold: r.qty_sold ?? '' })));
   }, [data.data]);
   const set = (i, v) => setRows(rows.map((r, j) => (j === i ? { ...r, qty_sold: v } : r)));
 

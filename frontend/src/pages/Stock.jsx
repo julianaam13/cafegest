@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, DEFAULT_CATEGORIES, ExpiryBadge, Field, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, downloadCsv, fmtDateTime, fmtNum, useLoad } from '../ui.jsx';
+import { Alert, Badge, DEFAULT_CATEGORIES, Field, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, downloadCsv, fmtDate, fmtDateTime, fmtEur, fmtNum, useLoad } from '../ui.jsx';
+import { fmtQty } from '../lib/units.js';
 
 const LEVELS = [['ok', 'Há'], ['pouco', 'Pouco'], ['acabou', 'Acabou']];
 
@@ -14,13 +16,15 @@ const TYPES = {
 
 export default function Stock() {
   const { can } = useAuth();
-  const [search, setSearch] = useState('');
+  const [params, setParams] = useSearchParams(); // ?produto=nome pesquisa; ?editar=id abre a ficha do produto
+  const [search, setSearch] = useState(params.get('produto') || '');
   const [category, setCategory] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
   const [msg, setMsg] = useState('');
   const [editing, setEditing] = useState(null); // produto ou {} (novo)
   const [moving, setMoving] = useState(null); // produto
   const [history, setHistory] = useState(null); // produto
+  const [pricing, setPricing] = useState(null); // produto (corrigir último preço)
 
   const qs = new URLSearchParams({ ...(search && { search }), ...(category && { category }), ...(onlyLow && { low: '1' }) }).toString();
   const products = useLoad(() => get(`/products?${qs}`), [qs]);
@@ -28,6 +32,13 @@ export default function Stock() {
   const suppliers = useLoad(() => get('/suppliers'));
 
   const refresh = () => { products.reload(); categories.reload(); };
+  const editId = params.get('editar');
+  useEffect(() => {
+    if (!editId || !products.data) return;
+    const p = products.data.find((x) => String(x.id) === editId);
+    if (p) setEditing(p);
+    setParams((q) => { q.delete('editar'); return q; }, { replace: true });
+  }, [editId, products.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = (text) => { setMsg(text); refresh(); };
   const allCategories = [...new Set([...DEFAULT_CATEGORIES, ...(categories.data || [])])].sort((a, b) => a.localeCompare(b, 'pt'));
 
@@ -43,8 +54,8 @@ export default function Stock() {
 
   function exportCsv() {
     downloadCsv('stock.csv', [
-      ['Produto', 'Categoria', 'Quantidade', 'Unidade', 'Mínimo', 'Validade', 'Fornecedor'],
-      ...(products.data || []).map((p) => [p.name, p.category, p.track_mode === 'nivel' ? LEVELS.find(([k]) => k === p.stock_level)[1] : fmtNum(p.qty), p.unit, p.track_mode === 'nivel' ? '' : fmtNum(p.min_qty), p.expiry_date || '', p.supplier_name || '']),
+      ['Produto', 'Categoria', 'Quantidade', 'Unidade', 'Mínimo', ...(can('stats:read') ? ['Custo médio'] : []), 'Dura (dias)', 'Última entrega', 'Fornecedor'],
+      ...(products.data || []).map((p) => [p.name, p.category, p.track_mode === 'nivel' ? LEVELS.find(([k]) => k === p.stock_level)[1] : fmtNum(p.qty), p.unit, p.track_mode === 'nivel' ? '' : fmtNum(p.min_qty), ...(can('stats:read') ? [p.unit_cost == null ? '' : fmtNum(p.unit_cost)] : []), p.shelf_days || '', p.last_delivery || '', p.supplier_name || '']),
     ]);
   }
 
@@ -70,10 +81,10 @@ export default function Stock() {
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Produto</th><th>Categoria</th><th className="num">Quantidade</th><th className="num">Mínimo</th><th>Validade</th><th>Fornecedor</th><th /></tr>
+              <tr><th>Produto</th><th>Categoria</th><th className="num">Quantidade</th><th className="num">Mínimo</th>{can('stats:read') && <th className="num">Custo médio</th>}<th>Prazo</th><th>Fornecedor</th><th /></tr>
             </thead>
             <tbody>
-              {products.data.length === 0 && <tr><td colSpan="7" className="muted">Nenhum produto encontrado.</td></tr>}
+              {products.data.length === 0 && <tr><td colSpan="8" className="muted">Nenhum produto encontrado.</td></tr>}
               {products.data.map((p) => (
                 <tr key={p.id}>
                   <td data-label="Produto"><strong>{p.name}</strong></td>
@@ -86,12 +97,15 @@ export default function Stock() {
                     ) : (
                       <span className="qty-cell">
                         <span className="qty-flag">{p.low && <Badge kind="red">Baixo</Badge>}</span>
-                        <span className="qty-val">{fmtNum(p.qty)} {p.unit}</span>
+                        <span className="qty-val">{fmtQty(p.qty, p.unit)}</span>
                       </span>
                     )}
                   </td>
-                  <td data-label="Mínimo" className="num">{p.track_mode === 'nivel' ? '—' : fmtNum(p.min_qty)}</td>
-                  <td data-label="Validade">{p.expiry_date ? p.expiry_date.split('-').reverse().join('/') : '—'} <ExpiryBadge expiry={p.expiry} /></td>
+                  <td data-label="Mínimo" className="num">{p.track_mode === 'nivel' ? '—' : fmtQty(p.min_qty, p.unit)}</td>
+                  {can('stats:read') && <td data-label="Custo médio" className="num">{p.unit_cost == null ? '—' : `${fmtEur(p.unit_cost)}/${p.unit}`}</td>}
+                  <td data-label="Prazo">
+                    {p.shelf_days ? <>dura {p.shelf_days} d{p.last_delivery ? <small className="muted"> · entrega {fmtDate(p.last_delivery)}</small> : null} {p.shelf?.status === 'passou' && <Badge kind="red">Dispensar</Badge>}{p.shelf?.status === 'ultimo_dia' && <Badge kind="orange">Último dia</Badge>}</> : '—'}
+                  </td>
                   <td data-label="Fornecedor">{p.supplier_name || '—'}</td>
                   <td className="row-actions">
                     <span className="row-actions-slot">
@@ -100,6 +114,7 @@ export default function Stock() {
                     <RowMenu items={[
                       p.track_mode !== 'nivel' && { label: 'Histórico', onClick: () => setHistory(p) },
                       { label: 'Editar', onClick: () => setEditing(p) },
+                      can('stats:read') && p.track_mode !== 'nivel' && { label: 'Corrigir último preço', onClick: () => setPricing(p) },
                       can('stock:delete') && { label: 'Apagar', danger: true, onClick: () => remove(p) },
                     ]} />
                   </td>
@@ -121,6 +136,7 @@ export default function Stock() {
       )}
       {moving && <MovementForm product={moving} canAdjust={can('stock:adjust')} onClose={() => setMoving(null)} onSaved={(t) => { setMoving(null); done(t); }} />}
       {history && <History product={history} onClose={() => setHistory(null)} />}
+      {pricing && <LastPrice product={pricing} onClose={() => setPricing(null)} onSaved={(t) => { setPricing(null); done(t); }} />}
     </>
   );
 }
@@ -137,7 +153,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     unit_cost: product.unit_cost ?? '',
     qty: '',
     min_qty: product.min_qty ?? 0,
-    expiry_date: product.expiry_date || '',
+    shelf_days: product.shelf_days ?? '',
     supplier_id: product.supplier_id || '',
     for_sale: !!product.for_sale,
   });
@@ -149,7 +165,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     setError('');
     const body = {
       name: f.name, category: f.category, unit: f.unit, min_qty: f.min_qty,
-      expiry_date: f.expiry_date || null, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
+      shelf_days: f.shelf_days === '' ? null : f.shelf_days, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
       track_mode: f.track_mode, order_qty: f.order_qty === '' ? null : f.order_qty,
       ...(can('stats:read') ? { unit_cost: f.unit_cost === '' ? null : f.unit_cost } : {}),
       ...(isNew && f.qty !== '' && f.track_mode === 'quantidade' ? { qty: f.qty } : {}),
@@ -165,7 +181,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
         <Field label="Nome"><input value={f.name} onChange={set('name')} required autoFocus /></Field>
-        <div className="row2">
+        <div className="form-grid">
           <Field label="Categoria"><SelectOther value={f.category} onChange={(v) => setF((x) => ({ ...x, category: v }))} options={categories} placeholder="Nova categoria" required /></Field>
           <Field label="Unidade"><SelectOther value={f.unit} onChange={(v) => setF((x) => ({ ...x, unit: v }))} options={UNITS} placeholder="Nova unidade" required /></Field>
         </div>
@@ -175,26 +191,20 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
             <option value="nivel">Por nível: há / pouco / acabou (sal, açúcar…)</option>
           </select>
         </Field>
-        {f.track_mode === 'quantidade' && (
-          <div className="row2">
-            {isNew && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
-            <Field label="Quantidade mínima"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} /></Field>
-          </div>
-        )}
-        <div className="row2">
-          <Field label="Quantidade habitual de encomenda (opcional)"><input inputMode="decimal" value={f.order_qty} onChange={set('order_qty')} /></Field>
-          {can('stats:read') && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
-        </div>
-        <div className="row2">
-          <Field label="Data de validade"><input type="date" value={f.expiry_date} onChange={set('expiry_date')} /></Field>
+        <div className="form-grid">
+          {f.track_mode === 'quantidade' && <Field label="Quantidade mínima"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} /></Field>}
+          {can('stats:read') && f.track_mode === 'quantidade' && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
+          {isNew && f.track_mode === 'quantidade' && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
+          <Field label="Qtd. habitual de encomenda"><input inputMode="decimal" value={f.order_qty} onChange={set('order_qty')} placeholder="opcional" /></Field>
           <Field label="Fornecedor">
             <select value={f.supplier_id} onChange={set('supplier_id')}>
               <option value="">— nenhum —</option>
               {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
+          <Field label="Dura (dias)"><input inputMode="numeric" value={f.shelf_days} onChange={set('shelf_days')} placeholder="opcional" /></Field>
         </div>
-        <label className="check"><input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Produto vendido diretamente (aparece no registo de vendas)</label>
+        <label className="check" style={{ marginTop: '.75rem' }}><input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas</label>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
           <button className="btn primary">Guardar</button>
@@ -208,7 +218,6 @@ function MovementForm({ product, canAdjust, onClose, onSaved }) {
   const [type, setType] = useState('saida');
   const [qty, setQty] = useState('');
   const [note, setNote] = useState('');
-  const [expiry, setExpiry] = useState('');
   const [error, setError] = useState('');
 
   async function submit(e) {
@@ -216,16 +225,16 @@ function MovementForm({ product, canAdjust, onClose, onSaved }) {
     setError('');
     try {
       const r = await post(`/products/${product.id}/movements`, {
-        type, qty, note: note || undefined, ...(type === 'entrada' && expiry ? { expiry_date: expiry } : {}),
+        type, qty, note: note || undefined,
       });
-      onSaved(`${product.name}: agora há ${fmtNum(r.qty_after)} ${product.unit}.`);
+      onSaved(`${product.name}: agora há ${fmtQty(r.qty_after, product.unit)}.`);
     } catch (err) { setError(err.message); }
   }
 
   return (
     <Modal title={`Registar — ${product.name}`} onClose={onClose}>
       <form onSubmit={submit}>
-        <p>Em stock: <strong>{fmtNum(product.qty)} {product.unit}</strong></p>
+        <p>Em stock: <strong>{fmtQty(product.qty, product.unit)}</strong></p>
         <Alert>{error}</Alert>
         <Field label="O que aconteceu?">
           <select value={type} onChange={(e) => setType(e.target.value)}>
@@ -235,7 +244,6 @@ function MovementForm({ product, canAdjust, onClose, onSaved }) {
         <Field label={type === 'ajuste' ? `Quantidade real contada (${product.unit})` : `Quantidade (${product.unit})`}>
           <input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Ex.: 2,5" required autoFocus />
         </Field>
-        {type === 'entrada' && <Field label="Nova data de validade (opcional)"><input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} /></Field>}
         <Field label="Nota (opcional)"><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} /></Field>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
@@ -267,6 +275,43 @@ function History({ product, onClose }) {
             </tbody>
           </table>
         </div>
+      )}
+    </Modal>
+  );
+}
+
+// Corrige o preço da última receção/compra (só o gerente). O custo médio é recalculado.
+function LastPrice({ product, onClose, onSaved }) {
+  const last = useLoad(() => get(`/products/${product.id}/last-price`));
+  const [price, setPrice] = useState('');
+  const [error, setError] = useState('');
+  const l = last.data;
+
+  async function submit(e) {
+    e.preventDefault();
+    setError('');
+    try {
+      const r = await put(`/products/${product.id}/last-price`, { unit_price: price.trim().replace(',', '.') });
+      onSaved(`${product.name}: preço corrigido. Custo médio agora ${fmtEur(r.unit_cost)}/${product.unit}.`);
+    } catch (err) { setError(err.message); }
+  }
+
+  return (
+    <Modal title={`Corrigir último preço — ${product.name}`} onClose={onClose}>
+      <Loading state={last} />
+      {last.data === null && !last.loading && !last.error && <p className="muted">Este produto ainda não tem preços registados.</p>}
+      {l && (
+        <form onSubmit={submit}>
+          <p>Última {l.source === 'encomenda' ? 'receção' : 'compra'}: <strong>{fmtQty(l.qty, product.unit)}</strong> a <strong>{fmtEur(l.unit_price)}/{product.unit}</strong> ({fmtDateTime(l.created_at)}).</p>
+          <Alert>{error}</Alert>
+          <Field label={`Preço correto por ${product.unit} (€)`}>
+            <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} required autoFocus placeholder="Ex.: 2,40" />
+          </Field>
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={onClose}>Cancelar</button>
+            <button className="btn primary">Corrigir</button>
+          </div>
+        </form>
       )}
     </Modal>
   );

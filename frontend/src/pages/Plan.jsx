@@ -6,6 +6,7 @@ import {
   Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, downloadCsv, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, useStored,
 } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
+import { displayUnit, fmtQty, toBase } from '../lib/units.js';
 
 const REASONS = {
   falta_plano: ['red', 'Não chega para o plano'],
@@ -137,6 +138,9 @@ const LEVEL_LABEL = { pouco: 'Pouco', acabou: 'Acabou' };
 const toNum = (v) => Number(String(v).trim().replace(',', '.'));
 const isQty = (v) => String(v ?? '').trim() !== '' && Number.isFinite(toNum(v)) && toNum(v) > 0;
 
+const factorOf = (l) => displayUnit(l.to_buy, l.unit).factor; // 0,2 kg -> escreve-se em g
+const baseQty = (l, raw) => toBase(toNum(raw), factorOf(l)); // o que se escreve -> kg / l / un
+
 function Shopping({ week, canOrder }) {
   const list = useLoad(() => get(`/shopping-list?week=${week}`), [week]);
   // As quantidades escritas ficam guardadas por semana: sobrevivem a mudar de página ou recarregar
@@ -149,17 +153,20 @@ function Shopping({ week, canOrder }) {
     ...d.items.map((i) => ({ ...i, key: i.product_id })),
     ...d.restock.map((i) => ({ ...i, key: i.product_id, restock: true })),
   ] : [];
+  // Encomenda = o gerente encomenda ao fornecedor; Compra = vai-se à loja (checklist do gestor de stock)
+  const orderLines = lines.filter((l) => l.supplier_kind === 'encomenda');
+  const buyLines = lines.filter((l) => l.supplier_kind !== 'encomenda');
   const setQty = (key, v) => setQtys((q) => ({ ...q, [key]: v }));
-  const typed = lines.filter((l) => isQty(qtys[l.key]));
+  const typed = orderLines.filter((l) => isQty(qtys[l.key]));
 
   function useSuggestions() {
-    setQtys(Object.fromEntries(lines.map((l) => [l.key, fmtNum(l.to_buy)])));
+    setQtys(Object.fromEntries(orderLines.map((l) => [l.key, fmtNum(l.to_buy * factorOf(l))])));
   }
 
   async function createOrders() {
-    if (!typed.length) { setKind('error'); setMsg('Escreva a quantidade a comprar em pelo menos um produto.'); return; }
+    if (!typed.length) { setKind('error'); setMsg('Escreva a quantidade a encomendar em pelo menos um produto.'); return; }
     try {
-      const r = await post('/orders', { items: typed.map((l) => ({ product_id: l.product_id, qty: qtys[l.key], supplier_id: l.supplier_id || undefined })) });
+      const r = await post('/orders', { items: typed.map((l) => ({ product_id: l.product_id, qty: baseQty(l, qtys[l.key]), supplier_id: l.supplier_id || undefined })) });
       setQtys((q) => { const n = { ...q }; for (const l of typed) delete n[l.key]; return n; });
       setKind('success');
       setMsg(<>{r.ids.length} encomenda(s) criada(s). <Link to="/encomendas">Ir para encomendas →</Link></>);
@@ -169,12 +176,12 @@ function Shopping({ week, canOrder }) {
 
   // Linhas para o PDF/texto: o que escreveu; se não escreveu nada, as sugestões
   function groups() {
-    const src = typed.length ? typed.map((l) => ({ ...l, qty: fmtNum(toNum(qtys[l.key])) })) : lines.map((l) => ({ ...l, qty: fmtNum(l.to_buy) }));
+    const src = lines.map((l) => (isQty(qtys[l.key]) && l.supplier_kind === 'encomenda' ? { ...l, qty: fmtQty(baseQty(l, qtys[l.key]), l.unit), typed: true } : { ...l, qty: fmtQty(l.to_buy, l.unit) }));
     const m = new Map();
     for (const l of src) {
       const k = l.supplier_name || 'Sem fornecedor';
       if (!m.has(k)) m.set(k, []);
-      m.get(k).push({ name: l.name, qty: l.qty, unit: l.unit });
+      m.get(k).push({ name: l.name, qty: l.qty, unit: '' });
     }
     return [...m.entries()].map(([supplier, ls]) => ({ supplier, lines: ls }));
   }
@@ -191,9 +198,49 @@ function Shopping({ week, canOrder }) {
   }
   function exportCsv() {
     downloadCsv(`lista-compras-${week}.csv`, [
-      ['Produto', 'Fornecedor', 'Em stock', 'Necessário para o plano', 'A comprar', 'Unidade'],
-      ...lines.map((i) => [i.name, i.supplier_name || '', i.restock ? LEVEL_LABEL[i.level] : fmtNum(i.stock), i.restock ? '' : fmtNum(i.required), isQty(qtys[i.key]) ? qtys[i.key] : fmtNum(i.to_buy), i.unit]),
+      ['Tipo', 'Produto', 'Fornecedor', 'Em stock', 'Necessário para o plano', 'A comprar', 'Unidade'],
+      ...lines.map((i) => [i.supplier_kind === 'encomenda' ? 'Encomenda' : 'Compra', i.name, i.supplier_name || '', i.restock ? LEVEL_LABEL[i.level] : fmtNum(i.stock), i.restock ? '' : fmtNum(i.required), isQty(qtys[i.key]) && i.supplier_kind === 'encomenda' ? fmtNum(baseQty(i, qtys[i.key])) : fmtNum(i.to_buy), i.unit]),
     ]);
+  }
+
+  const noQty = (i) => i.no_order_qty && canOrder && (
+    <small className="muted"> <Link to={`/stock?editar=${i.product_id}`} className="row-link">sem quantidade definida: definir</Link></small>
+  );
+
+  function table(rows, editable) {
+    return (
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Produto</th><th>Fornecedor</th><th className="num">Em stock</th><th className="num">Plano precisa</th><th>{editable ? 'A encomendar' : 'A comprar'}</th><th>Motivo</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((i) => {
+              const du = displayUnit(i.to_buy, i.unit);
+              return (
+                <tr key={`${i.restock ? 'r' : 'q'}${i.key}`}>
+                  <td data-label="Produto"><strong>{i.name}</strong>{noQty(i)}</td>
+                  <td data-label="Fornecedor">{i.supplier_name || '—'}</td>
+                  <td data-label="Em stock" className="num">{i.restock ? <Badge kind="red">{LEVEL_LABEL[i.level]}</Badge> : fmtQty(i.stock, i.unit)}</td>
+                  <td data-label="Plano precisa" className="num">{i.restock ? '—' : fmtQty(i.required, i.unit)}</td>
+                  <td data-label={editable ? 'A encomendar' : 'A comprar'}>
+                    {editable && canOrder ? (
+                      <span className="buy-cell">
+                        <input className="qty" inputMode="decimal" value={qtys[i.key] ?? ''} placeholder={fmtNum(i.to_buy * du.factor)}
+                          aria-label={`Quantidade a encomendar de ${i.name} (sugerido ${fmtQty(i.to_buy, i.unit)})`}
+                          onChange={(e) => setQty(i.key, e.target.value)} />
+                        <span className="buy-unit">{du.unit}</span>
+                      </span>
+                    ) : <strong>{fmtQty(i.to_buy, i.unit)}</strong>}
+                  </td>
+                  <td data-label="Motivo">{i.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={REASONS[i.reason][0]}>{REASONS[i.reason][1]}</Badge>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
   }
 
   return (
@@ -204,40 +251,24 @@ function Shopping({ week, canOrder }) {
         <>
           {!d.has_plan && <Alert kind="info">Esta semana ainda não tem plano. A lista mostra só os produtos abaixo do mínimo.</Alert>}
           {d.covered.length > 0 && (
-            <Alert kind="info">{d.covered.length} produto(s) já encomendado(s) e fora da lista. <Link to="/encomendas">Ir para encomendas →</Link></Alert>
+            <Alert kind="info">{d.covered.length} produto(s) já encomendado(s) e fora da lista: {d.covered.map((c) => c.name).join(', ')}. <Link to="/encomendas">Ir para encomendas →</Link></Alert>
           )}
-          {lines.length === 0 ? <p className="card">Nada para comprar.</p> : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Produto</th><th>Fornecedor</th><th className="num">Em stock</th><th className="num">Plano precisa</th><th>A comprar</th><th>Motivo</th></tr>
-                </thead>
-                <tbody>
-                  {lines.map((i) => (
-                    <tr key={`${i.restock ? 'r' : 'q'}${i.key}`}>
-                      <td data-label="Produto"><strong>{i.name}</strong></td>
-                      <td data-label="Fornecedor">{i.supplier_name || '—'}</td>
-                      <td data-label="Em stock" className="num">{i.restock ? <Badge kind="red">{LEVEL_LABEL[i.level]}</Badge> : `${fmtNum(i.stock)} ${i.unit}`}</td>
-                      <td data-label="Plano precisa" className="num">{i.restock ? '—' : `${fmtNum(i.required)} ${i.unit}`}</td>
-                      <td data-label="A comprar">
-                        <span className="buy-cell">
-                          {canOrder ? (
-                            <input className="qty" inputMode="decimal" value={qtys[i.key] ?? ''} placeholder={fmtNum(i.to_buy)}
-                              aria-label={`Quantidade a comprar de ${i.name} (sugerido ${fmtNum(i.to_buy)} ${i.unit})`}
-                              onChange={(e) => setQty(i.key, e.target.value)} />
-                          ) : <strong>{fmtNum(i.to_buy)}</strong>}
-                          <span className="buy-unit">{i.unit}</span>
-                        </span>
-                      </td>
-                      <td data-label="Motivo">{i.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={REASONS[i.reason][0]}>{REASONS[i.reason][1]}</Badge>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {lines.length === 0 && <p className="card">Nada para comprar.</p>}
+
+          {orderLines.length > 0 && (
+            <>
+              <div className="split-title"><h2>Encomendas</h2><Badge kind="blue">{orderLines.length}</Badge><Link to="/encomendas" className="row-link">Ir para encomendas →</Link></div>
+              {table(orderLines, true)}
+            </>
+          )}
+          {buyLines.length > 0 && (
+            <>
+              <div className="split-title"><h2>Compras</h2><Badge kind="blue">{buyLines.length}</Badge><Link to="/compras" className="row-link">Abrir a checklist →</Link></div>
+              {table(buyLines, false)}
+            </>
           )}
           <div className="actions sticky-actions">
-            {canOrder && <button className="btn" onClick={useSuggestions} disabled={!lines.length}>Usar sugestões</button>}
+            {canOrder && <button className="btn" onClick={useSuggestions} disabled={!orderLines.length}>Usar sugestões</button>}
             <button className="btn" onClick={downloadPdf} disabled={!lines.length}>Descarregar PDF</button>
             <button className="btn" onClick={copyText} disabled={!lines.length}>Copiar como texto</button>
             <button className="btn" onClick={exportCsv} disabled={!lines.length}>Exportar (Excel)</button>

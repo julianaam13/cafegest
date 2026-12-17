@@ -1,0 +1,221 @@
+# CafeGest — gestão integrada para cafés
+
+Protótipo da disciplina de **Redes e Segurança (TAC)**. Aplicação Web para gerir stock, planear refeições,
+gerar listas de compras, acompanhar vendas/sobras e decidir encomendas de épocas festivas.
+
+**Stack:** React (Vite) · Node.js + Express · MySQL 8 · Docker Compose · nginx.
+
+## Como correr (Docker Compose)
+
+Requisitos: Docker Desktop (ou Docker + Compose).
+
+```bash
+cp .env.example .env        # Windows PowerShell: copy .env.example .env
+docker compose up -d --build
+```
+
+Abra **http://localhost:8080**. É só neste computador (a porta não fica exposta à rede) e, como `localhost` é considerado seguro pelos navegadores, **não há aviso de certificado**. Para outros dispositivos, ver [HTTPS](#https-opcional). O primeiro arranque cria as tabelas e os dados de demonstração.
+
+| Utilizador | Palavra-passe | Perfil |
+|---|---|---|
+| `gerente` | `gerente123` | gerente (tudo) |
+| `stock` | `stock123` | gestor de stock (stock, compras, vendas) |
+
+As palavras-passe vêm do `.env` (`GERENTE_PASSWORD`, `STOCK_PASSWORD`). Com `SEED_DEMO=true`, são repostas a cada arranque, por isso mudar o `.env` e fazer `docker compose up -d` basta (também desbloqueia a conta).
+
+Parar: `docker compose down` (os dados ficam guardados). Apagar tudo, incluindo dados: `docker compose down -v`.
+
+### Contas
+
+Só existem duas contas: o **gerente** e o **gestor de stock**. Não há criação de contas nem modo alternável
+(ver a decisão em [docs/comparacao-utilizadores.md](docs/comparacao-utilizadores.md)). Bases de dados antigas
+são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as contas individuais são removidas.
+
+### Assistente com IA (opcional)
+
+Em **Assistente** há um guia passo a passo para criar receitas, produtos e encomendas. Para receitas,
+propõe os ingredientes por dose (ingrediente · quantidade · unidade) e o utilizador revê antes de guardar.
+Funciona sem IA, com uma pequena base local de pratos. Para usar IA, ponha `ANTHROPIC_API_KEY` no `.env`
+(só o nome do prato sai do servidor). O `backend` já tem saída para a Internet através da `frontend_net`;
+a `backend_net` continua interna (a BD não tem saída).
+
+### Checklist de compras (também sem ligação)
+
+Em **Checklist de compras** o gestor de stock vê a lista da semana, marca o que comprou (pode corrigir a quantidade e,
+se quiser, indicar o preço) e carrega em **Confirmar compras**: o que foi comprado entra no stock e sai da lista; o que
+ficou por comprar continua lá.
+
+- **Sem ligação ao servidor** (na loja, fora do Wi-Fi do café): a última lista fica guardada no telemóvel, as compras
+  confirmadas ficam numa fila no telemóvel e **sincronizam sozinhas** quando houver ligação (ou em *Sincronizar agora*).
+- **Sem duplicados:** cada compra leva um identificador próprio. Se o envio for repetido depois de uma falha, o servidor
+  reconhece-o e não soma outra vez ao stock.
+- **Para abrir a aplicação sem ligação**, o telemóvel tem de a ter aberto antes (e instalada: *Adicionar ao ecrã principal*)
+  e o endereço tem de ser **HTTPS de confiança** (ver a secção HTTPS): os navegadores só deixam guardar a aplicação assim.
+  Em `http://localhost` (neste computador) também funciona.
+- **Limites:** a sessão tem de estar aberta antes de ficar sem rede (se fechar a aplicação sem rede, é preciso ligação para
+  voltar a entrar). Como o servidor está no café, fora do Wi-Fi do café só se vê a lista que ficou guardada; as compras
+  sincronizam no regresso.
+
+### Bot do Telegram (opcional)
+
+Serve para ver e marcar a checklist a partir do Telegram, de qualquer sítio com Internet (sem VPN e sem abrir portas: o bot
+só faz ligações de saída). O bot **não acede à base de dados**: usa a API do CafeGest com uma *chave de API* de âmbito
+limitado (só lista de compras, compras e alertas), que o gerente cria e revoga em Administração. Só responde aos
+chats autorizados em `TELEGRAM_CHATS`. Passos no `.env.example`; arranque: `docker compose --profile telegram up -d`.
+Comandos: `/lista` (checklist com botões), `/alertas`, `/ajuda`.
+
+### API e contrato (OpenAPI)
+
+O contrato da API está em [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.0, desenhado primeiro) com os dois esquemas de
+autenticação: sessão (Bearer JWT) e chave de API (`X-API-Key`). O teste `backend/test/openapi.test.js` confirma que o
+documento é válido, que cada caminho descrito existe e que os protegidos recusam pedidos sem credenciais.
+
+## Compras, encomendas e preços
+
+- **Fornecedores têm um tipo**: *Encomenda* (o gerente encomenda: Talho, Pastelaria, Padaria, Bebidas) ou *Compra* (vai-se à loja: Supermercado). Produtos sem fornecedor contam como compra.
+- **Planeamento e compras → Lista de compras** separa **Encomendas** (com ligação para a página Encomendas) e **Compras**. A **Checklist** do gestor de stock (e o bot do Telegram) mostram só as Compras.
+- **Quantidade habitual de encomenda**: se o gerente não a definiu, o item aparece como "sem quantidade definida" com ligação para a ficha do produto.
+- **Quantidades**: abaixo de 1 kg / 1 l mostram-se em g / ml (0,2 kg = 200 g). O stock e os custos continuam em kg / l.
+- **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece no Início com o botão "Registar perda". Produtos sem prazo nunca mostram nada.
+- **Preços fora do normal**: um preço por unidade de 500 € ou mais é recusado; um total de linha de 500 € ou mais, ou um preço mais de 3x acima/abaixo da mediana dos últimos preços do produto, pede confirmação. Limites em `backend/src/lib/pricing.js`. O gerente pode corrigir o último preço em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se).
+- **Início**: cada linha de "Por encomendar", "Stock baixo" e "Prazo ultrapassado" é clicável (seta ›) e abre a página certa.
+- **Dados de demonstração**: receitas e plano semanal do "Plano Semanal" do café. Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
+
+## O que o protótipo faz (percurso de demonstração)
+
+1. **Iniciar sessão** — permissões por perfil.
+2. **Stock** — produtos, entradas/saídas/perdas, mínimos com alerta, prazo "dura N dias" (bolos, pão) contado desde a última entrega, histórico de movimentos.
+3. **Planeamento** — receitas com ingredientes, plano semanal, comparação com o stock e **lista de compras automática**.
+4. **Encomendas** — o gerente decide as quantidades; o responsável pelas compras contacta o fornecedor e marca "encomendado" / "chegou" (o stock atualiza-se).
+5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** (mais/menos vendidos, esgotados, sobras em excesso, tendência, dia da semana).
+6. **Épocas festivas** — comprado/vendido/sobras por ano, comparação entre anos e **quantidade sugerida** para o ano seguinte.
+7. **Administração** (gerente) — contas (repor palavra-passe, desbloquear) e registo de auditoria.
+8. **Assistente** — guia passo a passo (receitas com sugestão de ingredientes, produtos, encomendas, resumo do dia).
+9. Extras: fornecedores, exportação para Excel (CSV), lista de compras em PDF e texto para WhatsApp, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
+
+## Testes e evidências
+
+```bash
+cd backend && npm install
+npm test                                              # 71 testes: regras de negócio, validação, API, permissões, falha da BD
+E2E_URL=http://localhost:8080/api npm run test:e2e    # 12 testes contra a aplicação REAL (com o Docker a correr)
+./scripts/teste-falha-bd.sh                           # para o MySQL, observa a reação e a recuperação
+./scripts/teste-backup-restore.sh                     # cópia -> perda de dados simulada -> restauro
+```
+
+Os scripts guardam o resultado em `evidencias/`. Os logs da aplicação (JSON, um evento por linha) ficam no
+volume `app_logs`: `docker compose logs backend` ou `docker compose exec backend cat /app/logs/app.log`.
+A pasta `evidencias/execucao-inicial/` tem o resultado das execuções feitas durante o desenvolvimento.
+
+Mapeamento com o formulário (ponto 7) em [docs/plano-de-testes.md](docs/plano-de-testes.md).
+
+## Cópias de segurança
+
+- Automáticas: o serviço `backup` faz uma cópia no arranque e depois a cada `BACKUP_INTERVAL_HOURS` (24 h), guarda as últimas `BACKUP_KEEP` (14) em `./backups`.
+- Manual: `./scripts/backup.sh`
+- Restauro: `./scripts/restore.sh backups/cafegest-AAAAMMDD-HHMMSS.sql.gz`
+
+## HTTPS (opcional)
+
+Por omissão o CafeGest corre em **HTTP, só em `localhost`**: sem aviso de certificado e sem nada exposto à rede.
+
+Se quiser usá-lo de outros dispositivos (telemóveis, outro PC), o tráfego passa pelo Wi-Fi e deve ir cifrado. Há duas maneiras
+de ter HTTPS **sem aviso**; qualquer uma exige confiar uma vez no certificado, porque é assim que os navegadores funcionam:
+
+1. **Rede local, sem domínio** (modo incluído):
+   `docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build`, com `CERT_SAN=IP:192.168.1.50` no `.env`
+   (o IP do computador). Abra `https://192.168.1.50:8443/cafegest-ca.crt` e importe o ficheiro em cada dispositivo
+   (Firefox: Definições, Privacidade e Segurança, *Ver certificados*, *Autoridades*, *Importar*, marcar *Confiar nesta CA para
+   identificar sites*; Windows: duplo clique, *Instalar certificado*, *Autoridades de Certificação de Raiz Fidedignas*).
+   Importa-se uma vez por dispositivo; a CA dura 10 anos e o certificado do servidor renova-se sozinho.
+2. **Com um domínio** (ex.: `cafe.omeudominio.pt`): usar um certificado Let's Encrypt montado em `/etc/nginx/certs/cafegest.crt|key`.
+   Não se importa nada em lado nenhum. É a solução mais limpa para uso definitivo.
+
+Para voltar ao modo normal (HTTP em localhost): `docker compose up -d --build` (sem o ficheiro `.https.yml`).
+
+## Não consigo entrar (login)
+
+Corra `./scripts/verificar-login.sh`. Mostra se as contas `gerente` e `stock` existem, se estão ativas ou bloqueadas e se a
+palavra-passe do `.env` confere com a base de dados. As palavras-passe vêm do `.env` (`GERENTE_PASSWORD=gerente123`,
+`STOCK_PASSWORD=stock123`); com `SEED_DEMO=true` são repostas a cada arranque, por isso basta editar o `.env` e correr
+`docker compose up -d --build`. Atenção: se já tinha um `.env` seu, o ficheiro novo não o substitui, confirme os valores lá.
+Depois de 5 palavras-passe erradas a conta fica bloqueada **1 minuto** (`LOCK_MINUTES` no `.env`).
+
+## Custos, lucro e pratos
+
+- **Custo médio** de cada ingrediente: Stock, Editar produto (€ por unidade). Ao marcar uma encomenda como *Chegou* pode indicar
+  o preço pago; o custo passa a ser a média ponderada pelas quantidades (só o gerente vê custos).
+- **Receitas**: preço de venda e estimativa de pratos por semana. A tabela mostra custo por dose e margem.
+- **Vendas, separador Pratos**: registar os pratos vendidos por dia. Com isso, Estatísticas mostra o **lucro por prato**
+  (pratos vendidos x preço, menos o custo dos ingredientes desses pratos) e o gasto por fornecedor.
+- **Ingredientes por semana** (Receitas): usa a média dos pratos vendidos nas últimas 4 semanas; enquanto não houver vendas
+  registadas, usa a estimativa de pratos por semana. Compara com o stock e mostra o que falta.
+- **Assistente, "Vou cozinhar um prato"**: escreva por exemplo *carne alentejana para 12 pessoas*. Usa a sua receita se existir
+  (senão a IA ou a base local), calcula as quantidades e compara com o stock, e pode encomendar o que falta.
+- Os ingredientes gastos nos pratos **não são abatidos automaticamente ao stock**: os cálculos de lucro e consumo são teóricos
+  (pratos vendidos x quantidade da receita). As saídas de stock continuam a ser registadas à mão.
+
+## Alterações que não aparecem logo
+
+Com `docker compose up -d --build` o frontend é compilado e fica estático: cada alteração ao código pede um novo build,
+e o navegador pode mostrar a versão antiga (agora o `index.html` já não fica em cache; use Ctrl+F5 uma vez).
+Para ver alterações **na hora** enquanto programa, use o modo desenvolvimento:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+# abrir http://localhost:5173  (frontend recarrega sozinho; o backend reinicia ao gravar)
+```
+
+## Resolução de problemas
+
+**O backend fica `unhealthy` / "dependency failed to start"**: o backend não está a chegar à base de dados. Veja o motivo:
+
+```bash
+docker compose ps
+docker compose logs backend      # procure a linha "db_wait": mostra o código do erro e uma sugestão
+docker compose logs db
+```
+
+| Sinal no log | Causa provável | O que fazer |
+|---|---|---|
+| `ER_ACCESS_DENIED_ERROR` | Já existia um volume de dados (de uma execução anterior) criado com **outras palavras-passe**; mudar o `.env` não as altera | Repor no `.env` as palavras-passe antigas, **ou** recomeçar do zero com `docker compose down -v` (apaga os dados) e `docker compose up -d --build` |
+| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` | O MySQL 8 usa `caching_sha2_password` e a ligação sem TLS precisa de `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` (já é o valor por omissão nesta versão) | Atualizar para a versão mais recente e `docker compose up -d --build`. **Não** é preciso apagar o volume |
+| `ECONNREFUSED` / `ENOTFOUND` | O MySQL ainda está a arrancar ou parou | Esperar um pouco; `docker compose logs db` |
+| `ER_BAD_DB_ERROR` | `DB_NAME` diferente do usado ao criar o volume | Igual à primeira linha |
+| `Utilizador ou palavra-passe incorretos` | Volume antigo com outras palavras-passe | Reiniciar com `docker compose up -d` (repõe as do `.env` se `SEED_DEMO=true`) |
+| `seed_failed` | O esquema só é carregado quando o volume é criado | `docker compose down -v` e arrancar de novo |
+
+Depois de alterar o `.env` ou o código: `docker compose up -d --build`.
+Nota: `/api/live` diz se o processo está vivo (usado pelo Docker); `/api/health` confirma também a base de dados.
+
+## Desenvolvimento sem Docker (opcional)
+
+Precisa de Node 20+ e de um MySQL 8 local com a base `cafegest` (carregue `db/schema.sql`).
+
+```bash
+cd backend  && npm install && DB_HOST=localhost DB_PASSWORD=... JWT_SECRET=... SEED_DEMO=true npm start   # porta 3000
+cd frontend && npm install && npm run dev                                                                 # porta 5173, com proxy para /api
+```
+
+## Estrutura
+
+```
+backend/src/     app.js, server.js, config.js, db.js, seed.js, permissions.js
+  lib/           logic.js (regras puras), validate.js (validação), stock.js, audit.js, errors.js
+  middleware/    auth.js (JWT), errorHandler.js (503 se a BD falhar)
+  routes/        auth, users, products, suppliers, recipes, plans, orders, sales, seasonal
+backend/test/        testes unitários e de API (BD simulada)
+backend/test-e2e/    testes de integração contra a aplicação real
+frontend/src/    pages/ (um ficheiro por ecrã), api.js, auth.jsx, ui.jsx, styles.css
+db/schema.sql    esquema MySQL
+scripts/         backup, restauro e testes de falha
+docs/            segurança e redes (com diagrama), comparação de utilizadores, plano de testes, limitações
+```
+
+## Limitações conhecidas
+
+Ver [docs/limitacoes-e-proximos-passos.md](docs/limitacoes-e-proximos-passos.md). Em resumo: o HTTPS usa certificado autoassinado
+(ver docs/seguranca-e-redes.md), não há modo offline, e as funcionalidades extra (comparação de preços
+entre supermercados, jornais/revistas VASP, tarefas e calendário) ainda não estão implementadas.
+
+Os dados, nomes de fornecedores e palavras-passe do `.env.example` são **fictícios e só para demonstração**.

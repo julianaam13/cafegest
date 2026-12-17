@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Field, Loading, Modal, PageHead, useLoad } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, useLoad } from '../ui.jsx';
 
 export default function Suppliers() {
   const { can } = useAuth();
@@ -26,7 +26,7 @@ export default function Suppliers() {
           {list.data.length === 0 && <p className="muted">Ainda não há fornecedores.</p>}
           {list.data.map((s) => (
             <section className="card" key={s.id}>
-              <h2>{s.name}</h2>
+              <h2>{s.name} <Badge kind={s.kind === 'compra' ? 'orange' : 'blue'}>{s.kind === 'compra' ? 'Compra' : 'Encomenda'}</Badge></h2>
               <p>Tel.: {s.phone || '—'}<br />Email: {s.email || '—'}</p>
               <p><strong>Entregas:</strong> {s.delivery_days || '—'}{s.delivery_hours ? ` (${s.delivery_hours})` : ''}</p>
               <p className="muted">{s.n_products} produto(s) associado(s){s.notes ? ` · ${s.notes}` : ''}</p>
@@ -47,7 +47,7 @@ function SupplierForm({ supplier, onClose, onSaved }) {
   const isNew = !supplier.id;
   const [f, setF] = useState({
     name: supplier.name || '', phone: supplier.phone || '', email: supplier.email || '',
-    delivery_days: supplier.delivery_days || '', delivery_hours: supplier.delivery_hours || '', notes: supplier.notes || '',
+    delivery_days: supplier.delivery_days || '', delivery_hours: supplier.delivery_hours || '', notes: supplier.notes || '', kind: supplier.kind || 'encomenda',
   });
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -74,6 +74,12 @@ function SupplierForm({ supplier, onClose, onSaved }) {
           <Field label="Dias de entrega" hint="Ex.: Seg, Qua, Sex"><input value={f.delivery_days} onChange={set('delivery_days')} /></Field>
           <Field label="Horário" hint="Ex.: 07:00-09:00"><input value={f.delivery_hours} onChange={set('delivery_hours')} /></Field>
         </div>
+        <Field label="Tipo">
+          <select value={f.kind} onChange={set('kind')}>
+            <option value="encomenda">Encomenda (o gerente encomenda ao fornecedor)</option>
+            <option value="compra">Compra (vai-se à loja: aparece na checklist)</option>
+          </select>
+        </Field>
         <Field label="Notas"><input value={f.notes} onChange={set('notes')} maxLength={255} /></Field>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
