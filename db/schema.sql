@@ -24,7 +24,8 @@ CREATE TABLE suppliers (
   email          VARCHAR(120) NULL,
   delivery_days  VARCHAR(100) NULL,   -- ex.: "Seg, Qua, Sex"
   delivery_hours VARCHAR(50)  NULL,   -- ex.: "07:00-09:00"
-  notes          VARCHAR(255) NULL
+  notes          VARCHAR(255) NULL,
+  kind           ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda'  -- encomenda: o gerente encomenda; compra: vai-se comprar à loja (checklist)
 ) ENGINE=InnoDB;
 
 CREATE TABLE products (
@@ -40,6 +41,8 @@ CREATE TABLE products (
   stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok',        -- só usado quando track_mode = 'nivel'
   order_qty   DECIMAL(10,3) NULL,                -- quantidade habitual de encomenda (opcional)
   unit_cost   DECIMAL(10,4) NULL,                -- custo médio por unidade (EUR), atualizado ao receber encomendas com preço
+  shelf_days  SMALLINT UNSIGNED NULL,            -- "dura N dias" (bolos, pão...); vazio = sem prazo
+  last_delivery DATE NULL,                       -- data da última entrada em stock
   supplier_id INT UNSIGNED NULL,
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -139,6 +142,48 @@ CREATE TABLE dish_sales (
   PRIMARY KEY (recipe_id, sale_date),
   INDEX idx_dish_sales_date (sale_date),
   CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Chaves de API (ex.: bot do Telegram). Só se guarda o hash; âmbito limitado à checklist de compras.
+CREATE TABLE api_keys (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name         VARCHAR(60) NOT NULL,
+  key_prefix   CHAR(8)     NOT NULL UNIQUE,
+  key_hash     CHAR(64)    NOT NULL,
+  scope        VARCHAR(20) NOT NULL DEFAULT 'checklist',
+  user_id      INT UNSIGNED NOT NULL,
+  created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME    NULL,
+  revoked_at   DATETIME    NULL,
+  CONSTRAINT fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Compras confirmadas na checklist. O op_id (gerado no telemóvel) impede somar duas vezes ao stock
+-- se o pedido for reenviado depois de uma falha de ligação.
+CREATE TABLE purchase_ops (
+  op_id      VARCHAR(64)  PRIMARY KEY,
+  product_id INT UNSIGNED NOT NULL,
+  qty        DECIMAL(10,3) NOT NULL,
+  username   VARCHAR(50)  NULL,
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_purchase_ops_created (created_at)
+) ENGINE=InnoDB;
+
+-- Preços pagos (encomendas recebidas e compras na loja): serve para avisar de preços fora do normal
+-- e para corrigir o último preço (qty_before/cost_before permitem recalcular o custo médio).
+CREATE TABLE price_log (
+  id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id  INT UNSIGNED NOT NULL,
+  source      ENUM('encomenda','compra') NOT NULL,
+  ref         VARCHAR(64) NOT NULL,
+  qty         DECIMAL(10,3) NOT NULL,
+  unit_price  DECIMAL(10,4) NOT NULL,
+  qty_before  DECIMAL(10,3) NOT NULL DEFAULT 0,
+  cost_before DECIMAL(10,4) NULL,
+  username    VARCHAR(50) NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_price_log_product (product_id, id),
+  CONSTRAINT fk_price_log_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- Histórico de épocas festivas (Natal, Páscoa, ...)

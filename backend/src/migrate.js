@@ -18,6 +18,9 @@ const COLUMNS = [
   ['recipes', 'sale_price', 'ALTER TABLE recipes ADD COLUMN sale_price DECIMAL(10,2) NULL'],
   ['recipes', 'weekly_portions', 'ALTER TABLE recipes ADD COLUMN weekly_portions INT UNSIGNED NULL'],
   ['sales', 'qty_received', 'ALTER TABLE sales ADD COLUMN qty_received INT UNSIGNED NULL'],
+  ['suppliers', 'kind', "ALTER TABLE suppliers ADD COLUMN kind ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda'"],
+  ['products', 'shelf_days', 'ALTER TABLE products ADD COLUMN shelf_days SMALLINT UNSIGNED NULL'],
+  ['products', 'last_delivery', 'ALTER TABLE products ADD COLUMN last_delivery DATE NULL'],
 ];
 
 const TABLES = [
@@ -30,6 +33,43 @@ const TABLES = [
      CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
    ) ENGINE=InnoDB`,
 ];
+
+TABLES.push(
+  `CREATE TABLE IF NOT EXISTS api_keys (
+     id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+     name         VARCHAR(60) NOT NULL,
+     key_prefix   CHAR(8)     NOT NULL UNIQUE,
+     key_hash     CHAR(64)    NOT NULL,
+     scope        VARCHAR(20) NOT NULL DEFAULT 'checklist',
+     user_id      INT UNSIGNED NOT NULL,
+     created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     last_used_at DATETIME    NULL,
+     revoked_at   DATETIME    NULL,
+     CONSTRAINT fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS purchase_ops (
+     op_id      VARCHAR(64)  PRIMARY KEY,
+     product_id INT UNSIGNED NOT NULL,
+     qty        DECIMAL(10,3) NOT NULL,
+     username   VARCHAR(50)  NULL,
+     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     INDEX idx_purchase_ops_created (created_at)
+   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS price_log (
+     id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+     product_id  INT UNSIGNED NOT NULL,
+     source      ENUM('encomenda','compra') NOT NULL,
+     ref         VARCHAR(64) NOT NULL,
+     qty         DECIMAL(10,3) NOT NULL,
+     unit_price  DECIMAL(10,4) NOT NULL,
+     qty_before  DECIMAL(10,3) NOT NULL DEFAULT 0,
+     cost_before DECIMAL(10,4) NULL,
+     username    VARCHAR(50) NULL,
+     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     INDEX idx_price_log_product (product_id, id),
+     CONSTRAINT fk_price_log_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB`,
+);
 
 export async function migrate(db, logger) {
   for (const ddl of TABLES) await db.query(ddl);
