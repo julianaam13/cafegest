@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { Alert } from '../ui.jsx';
 
 export default function Login() {
   const { login, notice } = useAuth();
+  const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -15,6 +17,7 @@ export default function Login() {
     setBusy(true);
     try {
       await login(username.trim().toLowerCase(), password);
+      navigate('/', { replace: true }); // depois de entrar abre sempre o Início, seja qual for o endereço onde ficou
     } catch (err) {
       setError(err.message);
       setBusy(false);

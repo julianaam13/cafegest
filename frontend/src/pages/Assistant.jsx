@@ -191,7 +191,7 @@ export default function Assistant() {
       const lines = [];
       lines.push(a.to_order_count ? `${a.to_order_count} encomenda(s) por fazer${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
       lines.push(a.low.length ? `Stock baixo: ${a.low.map((p) => p.name).join(', ')}.` : 'Nenhum produto abaixo do mínimo.');
-      lines.push(a.expiring.length ? `A expirar: ${a.expiring.map((p) => p.name).join(', ')}.` : 'Nada a expirar na próxima semana.');
+      lines.push((a.shelf || []).length ? `Prazo ultrapassado: ${a.shelf.map((p) => p.name).join(', ')}.` : 'Nenhum produto com o prazo ultrapassado.');
       say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}><Link to="/encomendas">Encomendas</Link> · <Link to="/planeamento">Lista de compras</Link></div></>);
       again('Mais alguma coisa?');
     });

@@ -14,11 +14,22 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
 export class ApiError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, details) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
+}
+
+// Que tipo de falha foi: sem rede, servidor (backend/nginx) em baixo ou base de dados em baixo.
+// null = outro erro (por exemplo, pedido recusado). Serve para escolher a mensagem certa.
+export function failureKind(err) {
+  if (!err) return null;
+  if (err.code === 'NETWORK') return 'network';
+  if (err.code === 'SERVER_DOWN' || err.status === 502 || err.status === 504) return 'server';
+  if (err.code === 'DB_UNAVAILABLE' || err.status === 503) return 'db';
+  return null;
 }
 
 export async function api(method, path, body) {
@@ -33,12 +44,18 @@ export async function api(method, path, body) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError(0, 'Sem ligação ao servidor. Verifique a rede e tente novamente.', 'NETWORK');
+    throw new ApiError(0, 'Sem ligação à rede.', 'NETWORK');
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && getToken() && path !== '/auth/login') onUnauthorized();
-    throw new ApiError(res.status, data?.error || 'Ocorreu um erro. Tente novamente.', data?.code);
+    const down = res.status === 502 || res.status === 504;
+    throw new ApiError(
+      res.status,
+      data?.error || (down ? 'O servidor não está a responder.' : 'Ocorreu um erro. Tente novamente.'),
+      data?.code || (down ? 'SERVER_DOWN' : undefined),
+      data?.details,
+    );
   }
   return data;
 }

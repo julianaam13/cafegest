@@ -243,3 +243,54 @@ input::placeholder { color: var(--muted); opacity: .7; }
 .tabs-inline { display: flex; gap: .5rem; margin-bottom: 1.25rem; }
 .tabs-inline .btn.active { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .cook-table .num { white-space: nowrap; }
+
+/* ---- Checklist de compras ---- */
+.checklist h2 { margin-top: 0; }
+.check-row { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.check-row:last-child { border-bottom: 0; }
+.check-row.queued { opacity: .6; }
+.check-main { display: flex; align-items: center; gap: .6rem; cursor: pointer; min-height: 2.75rem; }
+.check-main input[type="checkbox"] { width: 1.6rem; height: 1.6rem; flex: none; accent-color: var(--brand); }
+.check-name { font-weight: 600; flex: 1; }
+.check-row.on .check-name { text-decoration: underline; }
+.check-fields { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin: .4rem 0 .2rem 2.2rem; }
+.check-fields label { display: inline-flex; align-items: center; gap: .4rem; }
+.recovery { background: var(--bg); padding: .6rem .8rem; border-radius: 8px; overflow-x: auto; user-select: all; }
+
+/* Ligações dentro de avisos: cor do texto, negrito e sublinhado (o azul do navegador quase não se via) */
+.alert a, .alert .link { color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* Início: linhas clicáveis com seta num círculo */
+.list.go li { padding: 0; }
+.go-link { display: flex; align-items: center; justify-content: space-between; gap: .6rem; width: 100%; padding: .45rem .1rem; color: inherit; text-decoration: none; }
+.go-link:hover .go-arrow, .go-link:focus-visible .go-arrow { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.go-link:hover > span:first-child { text-decoration: underline; }
+.go-main { display: flex; flex-direction: column; min-width: 0; }
+.go-side { display: flex; align-items: center; gap: .5rem; }
+.go-arrow { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.5rem; height: 1.5rem; border: 1px solid var(--line); border-radius: 50%; font-weight: 700; line-height: 1; }
+.card h2 .go-all { margin-left: .4rem; font-size: .85rem; font-weight: 600; color: inherit; text-decoration: underline; }
+
+/* Lista de compras: separador entre Encomendas e Compras */
+.split-title { display: flex; align-items: center; gap: .6rem; margin: 1.2rem 0 .6rem; }
+.split-title h2 { margin: 0; }
+.row-link { color: inherit; font-weight: 600; text-decoration: underline; }
+.dim-badge { margin-left: .4rem; }
+
+/* Formulário do produto: todos os campos com a mesma largura e altura */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; align-items: end; }
+.form-grid .field { margin-bottom: 0; }
+.form-grid + .form-grid, .form-grid + .field, .field + .form-grid { margin-top: .75rem; }
+.form-grid input, .form-grid select { height: 2.5rem; box-sizing: border-box; }
+@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+
+/* Sincronização da checklist */
+.sync-note { display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.group-title { margin: 1.2rem 0 .4rem; font-size: 1.05rem; color: var(--muted); text-transform: none; }
+.list.go li { align-items: center; }
+.go-main small { font-size: .8rem; }
+.confirm-bar { display: flex; flex-direction: column; gap: .5rem; align-items: stretch; }
+.confirm-bar .alert { margin: 0; }
+tr.group-row th { text-align: left; background: var(--bg); color: var(--muted); font-size: .85rem; letter-spacing: .02em; padding: .45rem .7rem; }
+@media (max-width: 640px) { tr.group-row th { display: block; } }
+.go-main .badge { align-self: flex-start; margin: .15rem 0; }
+.check-main .muted { white-space: nowrap; }

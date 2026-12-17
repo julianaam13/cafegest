@@ -14,12 +14,14 @@ import Seasonal from './pages/Seasonal.jsx';
 import Admin from './pages/Admin.jsx';
 import Account from './pages/Account.jsx';
 import Assistant from './pages/Assistant.jsx';
+import Checklist from './pages/Checklist.jsx';
 
 // [rota, texto, permissão necessária]
 const NAV = [
   ['/', 'Início', null],
   ['/stock', 'Stock', 'stock:read'],
   ['/planeamento', 'Planeamento e compras', 'plan:read'],
+  ['/compras', 'Checklist de compras', 'shopping:read'],
   ['/encomendas', 'Encomendas', 'orders:read'],
   ['/fornecedores', 'Fornecedores', 'suppliers:read'],
   ['/vendas', 'Vendas', 'sales:read'],
@@ -63,6 +65,7 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/stock" element={<Stock />} />
           <Route path="/planeamento" element={<Plan />} />
+          <Route path="/compras" element={<Checklist />} />
           <Route path="/encomendas" element={<Orders />} />
           <Route path="/fornecedores" element={<Suppliers />} />
           <Route path="/vendas" element={<Sales />} />
