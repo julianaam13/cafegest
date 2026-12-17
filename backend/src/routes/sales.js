@@ -19,7 +19,7 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
   r.get('/sales', requirePerm('sales:read'), ah(async (req, res) => {
     const date = v.date(req.query.date || todayStr(config.timezone), 'data');
     const rows = await db.query(
-      `SELECT p.id AS product_id, p.name, p.unit, s.qty_sold, s.qty_leftover, s.qty_received,
+      `SELECT p.id AS product_id, p.name, p.unit, p.category, s.qty_sold, s.qty_leftover, s.qty_received,
               prev.qty_leftover AS prev_leftover
          FROM products p
          LEFT JOIN sales s ON s.product_id = p.id AND s.sale_date = ?

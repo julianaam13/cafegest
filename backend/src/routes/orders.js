@@ -4,6 +4,7 @@ import * as v from '../lib/validate.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { applyStockMovement } from '../lib/stock.js';
 import { weightedAvgCost } from '../lib/costs.js';
+import { checkPrice, recentPrices } from '../lib/pricing.js';
 
 const STATUSES = ['pendente', 'encomendado', 'recebido', 'cancelado'];
 
@@ -71,6 +72,7 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     const addToStock = req.body?.add_to_stock !== false;
     const rawPrice = req.body?.unit_price;
     const unitPrice = rawPrice === undefined || rawPrice === null || rawPrice === '' ? null : v.quantity(rawPrice, 'preço por unidade', { allowZero: true, max: 100000 });
+    const confirmPrice = req.body?.confirm_price === true;
     let stockAdded = false;
 
     await db.tx(async (q) => {
@@ -78,6 +80,17 @@ export default function orderRoutes({ db, audit, requirePerm }) {
       if (!rows.length) throw notFound('Encomenda não encontrada');
       const o = rows[0];
       if (o.status === 'recebido' || o.status === 'cancelado') throw new HttpError(409, 'Esta encomenda já está fechada');
+
+      // Preço fora do normal: recusa (absurdo) ou pede confirmação (nada é gravado até confirmar)
+      if (status === 'recebido' && unitPrice !== null && unitPrice > 0) {
+        const pr = o.product_id ? await q('SELECT unit_cost FROM products WHERE id = ?', [o.product_id]) : [];
+        const history = o.product_id ? await recentPrices(q, o.product_id) : [];
+        const check = checkPrice({ unitPrice, qty: o.qty, history, unitCost: pr[0]?.unit_cost });
+        if (check.level === 'refuse') throw new HttpError(400, check.reasons[0]);
+        if (check.level === 'confirm' && !confirmPrice) {
+          throw new HttpError(409, `${check.reasons.join(' ')} Corrija o preço ou confirme.`, { code: 'PRICE_CONFIRM', reasons: check.reasons });
+        }
+      }
 
       await q('UPDATE orders SET status = ?, unit_price = COALESCE(?, unit_price) WHERE id = ?', [status, status === 'recebido' ? unitPrice : null, id]);
       if (status === 'recebido' && addToStock && o.product_id) {
@@ -87,6 +100,10 @@ export default function orderRoutes({ db, audit, requirePerm }) {
           const before = prod[0]?.track_mode === 'nivel' ? 0 : Number(prod[0]?.qty || 0);
           const avg = weightedAvgCost(prod[0]?.unit_cost, before, o.qty, unitPrice);
           await q('UPDATE products SET unit_cost = ? WHERE id = ?', [avg, o.product_id]);
+          await q(
+            'INSERT INTO price_log (product_id, source, ref, qty, unit_price, qty_before, cost_before, username) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [o.product_id, 'encomenda', String(id), o.qty, unitPrice, before, prod[0]?.unit_cost ?? null, req.user.username],
+          );
         }
         if (prod[0]?.track_mode === 'nivel') {
           // sal, açúcar...: não tem quantidade; ao chegar volta a "há"

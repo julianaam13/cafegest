@@ -60,7 +60,7 @@ export default function planRoutes({ db, audit, requirePerm }) {
     );
     const recipeItems = await db.query('SELECT recipe_id, product_id, qty FROM recipe_items');
     const products = await db.query(
-      `SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.supplier_id, s.name AS supplier_name,
+      `SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind,
               p.track_mode, p.stock_level, p.order_qty
          FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`,
     );
