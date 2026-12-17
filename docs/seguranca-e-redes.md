@@ -1,0 +1,175 @@
+# Segurança e redes
+
+## 1. Arquitetura de rede
+
+Diagrama completo: [diagrama-rede.png](diagrama-rede.png) (também no fim deste documento).
+
+```
+ Telemóveis / PCs do café                 Servidor (Docker Compose)
+ ┌──────────────┐    HTTPS    ┌───────────────────────────────────────────────────────┐
+ │ Browser      │────────────▶│  web (nginx :443 TLS) ← ÚNICO serviço exposto         │
+ └──────────────┘  HTTPS 8443 │     │ /api/*    (:80 só redireciona)               │                                          │
+                              │ ═══ frontend_net ═══════════════════════════════════  │
+                              │     ▼                                                 │
+                              │  backend (Node/Express :3000)                         │
+                              │     │                                                 │
+                              │ ═══ backend_net  (internal: sem internet/anfitrião) ═ │
+                              │     ▼                         ▲                       │
+                              │  db (MySQL 8, sem portas publicadas)   backup ────────┘
+                              └───────────────────────────────────────────────────────┘
+```
+
+- Só o **nginx** publica uma porta. O backend só é alcançável através dele; a **base de dados não tem nenhuma porta
+  publicada** e vive numa rede Docker `internal`, sem acesso à internet.
+- O nginx serve o frontend e encaminha `/api` (proxy). Acrescenta cabeçalhos de segurança (CSP, `X-Frame-Options`,
+  `nosniff`, `Referrer-Policy`) e limita o tamanho dos pedidos.
+- O backend corre com um utilizador sem privilégios (não é root) e liga-se à BD com um utilizador próprio da
+  aplicação (`cafegest`, só com acesso à sua base), não com o `root` (que só o serviço de cópias usa).
+
+## 2. Autenticação e sessões
+
+| Medida | Como está |
+|---|---|
+| Palavras-passe | Guardadas com **bcrypt** (custo 10); nunca em texto simples; a API nunca devolve hashes. Mínimo 8 caracteres. |
+| Sessão | Token **JWT** (HS256) com expiração (`JWT_EXPIRES_IN`, 2 h por omissão), guardado em `sessionStorage` (desaparece ao fechar o separador). |
+| Conta desativada | Efeito **imediato**: a cada pedido o backend confirma na BD que a conta continua ativa. |
+| Força bruta | Bloqueio da conta 1 min após 5 palavras-passe erradas (HTTP 423) + limite de 15 tentativas de login / min por IP. |
+| Enumeração de utilizadores | Mesma mensagem e tempo de resposta parecido para "utilizador inexistente" e "palavra-passe errada". |
+| Segredos | `JWT_SECRET` e palavras-passe vêm do `.env` (fora do código). O arranque avisa nos logs se o segredo for fraco/de demonstração. |
+
+## 3. Controlo de acesso (RBAC, menor privilégio)
+
+A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder botões na interface é só conveniência.
+
+| Funcionalidade | Funcionário (stock e compras) | Gerente |
+|---|:-:|:-:|
+| Ver/criar/editar produtos, registar entradas/saídas/perdas | ✔ | ✔ |
+| Apagar produtos; **acertar inventário** | ✘ | ✔ |
+| Ver receitas e plano semanal; ver lista de compras | ✔ | ✔ |
+| Criar/editar receitas e plano | ✘ | ✔ |
+| Criar encomendas (decidir quantidades) | ✘ | ✔ |
+| Ver encomendas e marcar "encomendado"/"recebido" | ✔ | ✔ |
+| Registar vendas e sobras | ✔ | ✔ |
+| **Estatísticas de vendas** e sugestões de épocas festivas | ✘ | ✔ |
+| Gerir utilizadores, ver auditoria | ✘ | ✔ |
+
+Reflete o fluxo do formulário: o gerente decide as quantidades a encomendar; o responsável pelas compras
+contacta os fornecedores e executa. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
+
+## 4. Integridade e validação de dados
+
+- **SQL injection:** todas as queries usam parâmetros (`?`); as poucas partes dinâmicas (`ORDER BY`, agrupamento,
+  `LIMIT`) vêm de listas fixas ou de números validados. Há teste automático para isto.
+- **Entradas:** quantidades (números positivos, máx. 3 casas decimais, limite máximo, vírgula decimal aceite),
+  datas reais, tamanhos de texto, enumerados. Quantidade inválida → HTTP 400 + aviso em português, **sem escrever na BD**.
+- **Stock nunca negativo:** regra no backend, `CHECK` na BD, e `SELECT … FOR UPDATE` dentro de transação para que
+  registos simultâneos não corrompam o stock (testado com 20 pedidos simultâneos).
+- **XSS:** o React escapa o conteúdo por omissão; não se usa `dangerouslySetInnerHTML`; há CSP no nginx.
+- **Auditoria:** tabela `audit_log` (quem, o quê, quando; o IP só nos eventos de início de sessão) e `stock_movements` guarda o utilizador de cada movimento.
+- **Logs:** JSON, um evento por linha; nunca incluem palavras-passe nem tokens.
+
+### Ligação backend ↔ MySQL (decisão consciente)
+
+O MySQL 8 autentica por omissão com `caching_sha2_password`, que precisa da chave RSA do servidor. Numa ligação **sem
+TLS** a biblioteca `mysql2` só a aceita com `allowPublicKeyRetrieval` (`DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true`, por omissão).
+O risco que o aviso descreve (alguém no caminho substituir a chave e recuperar a palavra-passe) **não se aplica aqui**,
+porque a ligação é feita numa rede Docker `internal`, isolada, só entre contentores. Se a BD ficasse noutra máquina
+ou numa rede partilhada, a alternativa correta é **TLS na ligação à BD** e `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=false`.
+
+## 5. Disponibilidade, falhas e cópias de segurança
+
+- **Base de dados em baixo:** a API responde **HTTP 503** com `{"code":"DB_UNAVAILABLE"}` e `Retry-After`; o backend
+  **não rebenta** e **recupera sozinho** quando o MySQL volta (o pool reconecta). A interface mostra o aviso.
+  Se a BD estiver em baixo ao arrancar, o backend espera até 60 s antes de seguir em modo degradado.
+- **Cópias:** automáticas (diárias, últimas 14) e manuais; restauro por script. Ver o teste em
+  `evidencias/execucao-inicial/falha-bd-e-restauro.txt`.
+- **Plano de recuperação:** (1) `docker compose ps` / logs; (2) se a BD não arranca, `./scripts/restore.sh <cópia>`;
+  (3) validar em `/api/health`. As cópias estão em `./backups` — **devem ser copiadas também para fora do servidor**
+  (disco externo/nuvem), senão um avaria do disco perde tudo.
+- **Sem internet no café:** com o servidor **na rede local do café**, a aplicação continua a funcionar em todos os
+  dispositivos ligados ao Wi-Fi mesmo sem internet. Não há modo offline *no telemóvel*: sem ligação ao servidor, a
+  interface mostra "Sem ligação ao servidor".
+
+## 6. Onde alojar (cloud vs. servidor local)
+
+| | Servidor local no café (ex.: mini-PC) | Cloud (VPS) |
+|---|---|---|
+| Internet cai | Continua a funcionar na rede local | Deixa de funcionar |
+| Exposição | Só rede local (menor superfície de ataque) | Exposto à internet (precisa de HTTPS, firewall, atualizações) |
+| Custo/manutenção | Hardware + cópias manuais fora do local | Mensalidade; o fornecedor trata do hardware |
+| Acesso de casa | Precisa de VPN | Direto |
+
+Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a recomendação é **servidor local + VPN
+(ex.: WireGuard/Tailscale) só se o gerente precisar de aceder de fora**, em vez de abrir portas à internet.
+
+## 7. HTTPS
+
+- **Modo normal**: HTTP só em `127.0.0.1:8080` (este computador). Nada fica exposto à rede e o navegador trata `localhost` como
+  contexto seguro (sem aviso de certificado).
+- **Modo HTTPS** (`docker-compose.https.yml`), para outros dispositivos: o nginx serve só TLS 1.2/1.3 (a porta 80 redireciona).
+  O arranque gera uma **CA local** e um certificado do servidor assinado por ela (`frontend/05-cert.sh`), no volume `certs`.
+  Para aceder por IP/nome, definir `CERT_SAN` (ex.: `CERT_SAN=IP:192.168.1.50`). O navegador deixa de avisar depois de importar
+  `cafegest-ca.crt` (uma vez por dispositivo; ver README). Alternativa: certificado Let's Encrypt de um domínio montado em
+  `/etc/nginx/certs/cafegest.crt|key`; nesse caso ativar o cabeçalho **HSTS** (comentado no `nginx.https.conf`).
+- Sem HTTPS, a palavra-passe e o token de sessão iriam em texto simples pela rede Wi-Fi (risco de interceção).
+
+## 8. RGPD (dados pessoais)
+
+- Dados pessoais tratados: nome e utilizador dos funcionários, data do último acesso e **IP nos eventos de início de sessão** (o IP deixou de ser guardado nas restantes ações nem aparece no ecrã).
+- **Minimização:** não se guarda morada, telefone, NIF, etc. dos funcionários. Os fornecedores são empresas.
+- **Acesso:** só o gerente vê utilizadores e auditoria. Desativar uma conta tira o acesso sem apagar o histórico.
+- Falta (para uso real): política de retenção do `audit_log` e informar os funcionários do registo de atividade.
+
+## Assistente de receitas com IA (opcional)
+
+- Desligado por omissão: sem `ANTHROPIC_API_KEY` só usa uma base local de receitas.
+- Se ligado, o backend faz um pedido HTTPS ao serviço de IA com **apenas o nome do prato**. Não saem dados de stock,
+  vendas, fornecedores nem utilizadores. A chave fica só no `.env` (nunca no frontend).
+- A resposta é tratada como dados não confiáveis: validada e limitada (nomes, quantidades, unidades permitidas,
+  máximo de ingredientes) antes de chegar ao ecrã, e **nunca é guardada sem confirmação** do gerente.
+- O endpoint exige a permissão de editar receitas e tem limite de pedidos próprio; cada uso fica na auditoria.
+- Rede: o `backend` está na `frontend_net` (com saída) e na `backend_net` (interna). A saída para a Internet vem da
+  `frontend_net`; a base de dados continua apenas na rede interna, sem saída.
+
+## Diagrama de rede e implementação
+
+![Diagrama de rede](diagrama-rede.png)
+
+(Versão vetorial: [diagrama-rede.svg](diagrama-rede.svg).) Resumo: os telemóveis/PC do café falam **só HTTPS** com o nginx;
+o nginx fala com o backend na `frontend_net`; o backend fala com a base de dados na `backend_net`, que é **interna**
+(sem Internet nem acesso ao anfitrião) e onde a BD não publica nenhuma porta. A Internet só é usada em saída, e só
+para o assistente de IA (opcional) e para uma cópia externa dos backups (recomendada).
+
+## 5.1. O que acontece quando a ligação falha
+
+| Falha | Efeito | Reação |
+|---|---|---|
+| **Internet do café em baixo** | Nenhum, no trabalho diário (tudo corre na rede local). O assistente usa a base local em vez da IA. | Automática |
+| **Wi-Fi/LAN em baixo** | Os telemóveis não chegam ao servidor: a aplicação mostra erro de ligação e nada se perde, porque nada foi enviado. | Reentrar quando voltar |
+| **Servidor em baixo** | Indisponível até voltar. | `docker compose up -d`; backup se houver dano |
+| **Base de dados em baixo** | A API responde 503 com mensagem clara; o resto do sistema continua de pé (testado em `teste-falha-bd.sh`). | Recuperação por backup |
+| **Pedido a falhar a meio** | Operações compostas (ex.: movimentos de stock) são transações: ou entram completas ou não entram. | Automática |
+
+**Limitação assumida:** não há modo offline com sincronização. Seria útil para quem faz compras fora do café, mas obriga
+a resolver conflitos de dados (duas pessoas a alterar o mesmo stock). Fica como trabalho futuro (ver `limitacoes-e-proximos-passos.md`).
+
+## Chaves de API e clientes não-navegador (bot do Telegram)
+
+Os clientes que não são o navegador (o bot) autenticam-se com uma **chave de API** (`X-API-Key`), em vez de uma sessão:
+
+- **Só o hash (SHA-256) fica na base de dados**; a chave completa só aparece uma vez, ao ser criada. Uma fuga da BD não dá chaves utilizáveis.
+- **Âmbito mínimo ("checklist")**: ver a lista de compras, confirmar compras e ver alertas. Uma chave não consegue gerir contas, criar chaves, nem sequer ler produtos (testado: 403).
+- **Revogável a qualquer momento** pelo gerente; revogar, errar a chave ou desativar a conta dão 401 imediatamente. Cada uso fica na auditoria com o nome da chave.
+- **Menor privilégio no bot:** não tem acesso à base de dados nem à rede interna; só fala com a API. Só responde aos chats autorizados (`TELEGRAM_CHATS`) e o token fica no `.env`.
+- **Comparação em tempo constante** (`timingSafeEqual`) e prefixo público para localizar a chave sem a expor.
+
+## Sincronização offline sem duplicados
+
+As compras confirmadas na checklist levam um `op_id` gerado no telemóvel. O servidor regista-o numa tabela (`purchase_ops`, chave
+primária) **na mesma transação** que atualiza o stock: se o pedido for repetido depois de uma falha de ligação, a compra aparece como
+`duplicate` e não soma outra vez. Se a base de dados estiver em baixo, a API responde 503 e o telemóvel mantém a fila (testado).
+
+## Palavras-passe de demonstração
+
+`gerente123` e `stock123` são **só para a demonstração**. Quando estão em uso, o servidor regista um aviso no arranque.
+Numa instalação real, definir `GERENTE_PASSWORD` e `STOCK_PASSWORD` no `.env`, `SEED_DEMO=false` e um `JWT_SECRET` aleatório.

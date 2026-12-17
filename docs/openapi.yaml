@@ -1,0 +1,279 @@
+openapi: 3.0.3
+info:
+  title: CafeGest API
+  version: 1.0.0
+  description: |
+    API REST do CafeGest, desenhada primeiro (design-first) para a parte que serve a checklist de compras
+    e o acesso por clientes que não são o navegador (bot do Telegram).
+    O teste `backend/test/openapi.test.js` confirma que o contrato é válido e que cada caminho documentado existe na aplicação.
+servers:
+  - url: http://localhost:8080/api
+    description: Modo normal (só neste computador)
+  - url: https://localhost:8443/api
+    description: Modo HTTPS (rede do café)
+tags:
+  - name: Sessão
+  - name: Compras
+  - name: Administração
+  - name: Estado
+security:
+  - bearerAuth: []
+paths:
+  /live:
+    get:
+      tags: [Estado]
+      summary: O processo está vivo (não depende da base de dados)
+      security: []
+      responses:
+        '200': { description: Vivo, content: { application/json: { schema: { type: object, properties: { status: { type: string, example: alive } } } } } }
+  /health:
+    get:
+      tags: [Estado]
+      summary: Estado, incluindo a ligação à base de dados
+      security: []
+      responses:
+        '200': { description: Tudo a funcionar }
+        '503': { description: Base de dados indisponível }
+  /auth/login:
+    post:
+      tags: [Sessão]
+      summary: Iniciar sessão
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: gerente }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Sessão criada (token JWT, válido 2 h)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  user: { $ref: '#/components/schemas/User' }
+                  permissions: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '423': { description: Conta bloqueada por tentativas falhadas }
+        '429': { description: Demasiados pedidos }
+  /auth/me:
+    get:
+      tags: [Sessão]
+      summary: Utilizador da sessão atual e respetivas permissões
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  permissions: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /alerts:
+    get:
+      tags: [Compras]
+      summary: Stock baixo, produtos com o prazo ultrapassado ("dura N dias") e encomendas por fazer
+      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /shopping-list:
+    get:
+      tags: [Compras]
+      summary: Lista de compras da semana (o que falta, já descontando encomendas em curso)
+      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      parameters:
+        - name: week
+          in: query
+          required: true
+          description: Data da segunda-feira da semana (AAAA-MM-DD)
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Itens a comprar, produtos já encomendados e produtos a repor (por nível)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  has_plan: { type: boolean }
+                  items: { type: array, items: { $ref: '#/components/schemas/ShoppingItem' } }
+                  covered: { type: array, items: { type: object } }
+                  restock: { type: array, items: { type: object } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /shopping-list/purchases:
+    post:
+      tags: [Compras]
+      summary: Confirmar compras feitas na loja (entram no stock)
+      description: |
+        Idempotente: cada compra traz um `op_id` gerado pelo cliente. Se o pedido for reenviado
+        (por exemplo, depois de uma falha de ligação), as compras já registadas respondem `duplicate`
+        e não voltam a somar ao stock.
+      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purchases]
+              properties:
+                purchases:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/Purchase' }
+      responses:
+        '200':
+          description: Resultado de cada compra
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        op_id: { type: string }
+                        status: { type: string, enum: [applied, duplicate, error] }
+                        error: { type: string }
+                        warning: { type: string, description: Preço fora do normal; o stock entrou mas o preço não foi usado no custo médio }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Base de dados indisponível; o cliente mantém a fila e tenta mais tarde }
+  /products/{id}/last-price:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Stock]
+      summary: Último preço registado de um produto (só o gerente)
+      responses:
+        '200': { description: O último preço pago, ou null se ainda não há }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Stock]
+      summary: Corrigir o último preço pago e recalcular o custo médio (só o gerente)
+      description: Recusa preços por unidade de 500 € ou mais. Só o preço mais recente de cada produto pode ser corrigido.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [unit_price]
+              properties:
+                unit_price: { type: number, minimum: 0 }
+      responses:
+        '200': { description: Preço corrigido; devolve o novo custo médio }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Ainda não há preços registados }
+  /api-keys:
+    get:
+      tags: [Administração]
+      summary: Chaves de API (só o gerente)
+      responses:
+        '200': { description: Lista, sem nunca incluir a chave completa }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Administração]
+      summary: Criar uma chave de API (só o gerente); a chave completa só aparece nesta resposta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 60, example: Telegram do café }
+      responses:
+        '201':
+          description: Criada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  key: { type: string, example: cg_1a2b3c4d_0123456789abcdef0123456789abcdef }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api-keys/{id}:
+    delete:
+      tags: [Administração]
+      summary: Revogar uma chave de API (só o gerente)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Revogada }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Não encontrada ou já revogada }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Sessão do navegador. Obtida em /auth/login, expira em 2 h.
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Chave para clientes que não são o navegador (bot do Telegram). Guarda-se só o hash na base de dados,
+        tem âmbito limitado (lista de compras, compras e alertas) e pode ser revogada pelo gerente.
+  responses:
+    Unauthorized: { description: Sem sessão válida, ou chave inválida/revogada }
+    Forbidden: { description: Sem permissão para esta ação }
+    BadRequest: { description: Dados inválidos }
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [gerente, funcionario] }
+    ShoppingItem:
+      type: object
+      properties:
+        product_id: { type: integer }
+        name: { type: string }
+        unit: { type: string }
+        stock: { type: number }
+        required: { type: number }
+        to_buy: { type: number }
+        supplier_name: { type: string, nullable: true }
+        supplier_kind: { type: string, enum: [encomenda, compra], description: "encomenda = o gerente encomenda ao fornecedor; compra = vai-se à loja (checklist)" }
+        no_order_qty: { type: boolean, description: O gerente ainda não definiu a quantidade habitual }
+    Purchase:
+      type: object
+      required: [op_id, product_id, qty]
+      properties:
+        op_id: { type: string, pattern: '^[A-Za-z0-9_-]{8,64}$', description: Identificador único gerado pelo cliente }
+        product_id: { type: integer }
+        qty: { type: number, exclusiveMinimum: true, minimum: 0 }
+        unit_price: { type: number, minimum: 0, nullable: true, description: Preço pago por unidade (opcional) }
+        confirm_price: { type: boolean, description: Confirma um preço fora do normal (senão o preço não entra no custo médio) }
