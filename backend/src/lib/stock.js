@@ -10,8 +10,10 @@ export async function applyStockMovement(q, { productId, type, qty, note, user, 
 
   const next = applyMovement(rows[0].qty, type, qty);
 
-  if (type === 'entrada' && expiry) {
-    await q('UPDATE products SET qty = ?, expiry_date = ? WHERE id = ?', [next, expiry, productId]);
+  if (type === 'entrada') {
+    // regista também quando chegou a última entrega (para o prazo "dura N dias")
+    await q('UPDATE products SET qty = ?, last_delivery = CURDATE()' + (expiry ? ', expiry_date = ?' : '') + ' WHERE id = ?',
+      expiry ? [next, expiry, productId] : [next, productId]);
   } else {
     await q('UPDATE products SET qty = ? WHERE id = ?', [next, productId]);
   }

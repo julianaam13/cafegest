@@ -50,6 +50,17 @@ export function expiryStatus(expiryYmd, todayYmd, warnDays = 7) {
   return { status: 'ok', days };
 }
 
+// Prazo "dura N dias" (bolos, pão...): conta a partir da última entrega.
+// -> null (sem prazo, sem entrega registada ou sem stock) | { status: 'ok' | 'ultimo_dia' | 'passou', age, days }
+export function shelfStatus(lastDeliveryYmd, shelfDays, todayYmd, qty = 1) {
+  if (!shelfDays || !lastDeliveryYmd || !(Number(qty) > 0)) return null;
+  const age = daysBetween(String(lastDeliveryYmd).slice(0, 10), todayYmd);
+  const days = Number(shelfDays);
+  if (age > days) return { status: 'passou', age, days };
+  if (age === days) return { status: 'ultimo_dia', age, days };
+  return { status: 'ok', age, days };
+}
+
 // Segunda-feira da semana a que a data pertence
 export function mondayOf(ymd) {
   const t = parseYmd(ymd);
@@ -124,6 +135,8 @@ export function computeShoppingPlan({ entries, recipeItems, products, incoming =
       reason,
       supplier_id: p.supplier_id ?? null,
       supplier_name: p.supplier_name ?? null,
+      supplier_kind: p.supplier_kind ?? 'compra', // sem fornecedor = compra (vai-se à loja)
+      no_order_qty: !habitual, // o gerente ainda não definiu a quantidade habitual
     });
   }
 
@@ -151,6 +164,8 @@ export function computeLevelRestock({ products, incoming = {} }) {
       to_buy: p.order_qty ? Number(p.order_qty) : 1,
       supplier_id: p.supplier_id ?? null,
       supplier_name: p.supplier_name ?? null,
+      supplier_kind: p.supplier_kind ?? 'compra',
+      no_order_qty: !p.order_qty,
     }))
     .sort((a, b) => (a.supplier_name || '￿').localeCompare(b.supplier_name || '￿', 'pt') || a.name.localeCompare(b.name, 'pt'));
 }
