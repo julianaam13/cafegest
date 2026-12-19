@@ -69,26 +69,9 @@ services:
         condition: service_healthy
     ports:
       # Só neste computador: http://localhost:8080. Sem HTTPS não há aviso de certificado, e nada fica exposto à rede.
-      # Para outros dispositivos usar o modo HTTPS (docker-compose.https.yml).
+      # Para os telemóveis: Tailscale (tailscale serve --bg http://127.0.0.1:8080), ver o README.
+      # Alternativa só na rede do café: modo HTTPS com CA local (docker-compose.https.yml).
       - "127.0.0.1:${WEB_PORT:-8080}:80"
-    networks: [frontend_net]
-
-  # Bot do Telegram (OPCIONAL): docker compose --profile telegram up -d
-  # Não fala com a base de dados: usa a API do CafeGest com uma chave de API de âmbito limitado.
-  telegram:
-    profiles: ["telegram"]
-    build: ./backend
-    command: ["node", "src/bot.js"]
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
-    environment:
-      TZ: Europe/Lisbon
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHATS: ${TELEGRAM_CHATS:-}
-      CAFEGEST_API_KEY: ${CAFEGEST_API_KEY:-}
-      CAFEGEST_API_URL: http://backend:3000/api
     networks: [frontend_net]
 
   backup:

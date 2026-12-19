@@ -14,7 +14,7 @@ cp .env.example .env        # Windows PowerShell: copy .env.example .env
 docker compose up -d --build
 ```
 
-Abra **http://localhost:8080**. É só neste computador (a porta não fica exposta à rede) e, como `localhost` é considerado seguro pelos navegadores, **não há aviso de certificado**. Para outros dispositivos, ver [HTTPS](#https-opcional). O primeiro arranque cria as tabelas e os dados de demonstração.
+Abra **http://localhost:8080**. É só neste computador (a porta não fica exposta à rede) e, como `localhost` é considerado seguro pelos navegadores, **não há aviso de certificado**. Para os telemóveis, ver [Acesso de fora do café (Tailscale)](#acesso-de-fora-do-café-tailscale). O primeiro arranque cria as tabelas e os dados de demonstração.
 
 | Utilizador | Palavra-passe | Perfil |
 |---|---|---|
@@ -70,30 +70,40 @@ ficou por comprar continua lá.
 - **Sem duplicados:** cada compra leva um identificador próprio. Se o envio for repetido depois de uma falha, o servidor
   reconhece-o e não soma outra vez ao stock.
 - **Para abrir a aplicação sem ligação**, o telemóvel tem de a ter aberto antes (e instalada: *Adicionar ao ecrã principal*)
-  e o endereço tem de ser **HTTPS de confiança** (ver a secção HTTPS): os navegadores só deixam guardar a aplicação assim.
-  Em `http://localhost` (neste computador) também funciona.
+  e o endereço tem de ser **HTTPS de confiança**: os navegadores só deixam guardar a aplicação assim. O endereço
+  `https://….ts.net` do Tailscale já é (ver a secção seguinte). Em `http://localhost` (neste computador) também funciona.
 - **Limites:** a sessão tem de estar aberta antes de ficar sem rede (se fechar a aplicação sem rede, é preciso ligação para
-  voltar a entrar). Como o servidor está no café, fora do Wi-Fi do café só se vê a lista que ficou guardada; as compras
-  sincronizam no regresso.
+  voltar a entrar). Fora do café, com o Tailscale, as compras sincronizam assim que o telemóvel tiver Internet.
 
-### Bot do Telegram (opcional)
+### Acesso de fora do café (Tailscale)
 
-Serve para ver e marcar a checklist a partir do Telegram, de qualquer sítio com Internet (sem VPN e sem abrir portas: o bot
-só faz ligações de saída). O bot **não acede à base de dados**: usa a API do CafeGest com uma *chave de API* de âmbito
-limitado (só lista de compras, compras e alertas), que o gerente cria e revoga em Administração. Só responde aos
-chats autorizados em `TELEGRAM_CHATS`. Passos no `.env.example`; arranque: `docker compose --profile telegram up -d`.
-Comandos: `/lista` (checklist com botões), `/alertas`, `/ajuda`.
+Para usar o CafeGest no telemóvel, no café ou fora (por exemplo na loja, com dados móveis), usa-se o **Tailscale**: uma
+rede privada (VPN, sobre WireGuard) entre o PC do café e os telemóveis autorizados. O servidor **não fica exposto à
+Internet**: não se abrem portas no router, e só os dispositivos que o gerente aprovou chegam à aplicação. O plano
+gratuito chega para um café (confirme as condições atuais em tailscale.com).
+
+1. Criar uma conta em tailscale.com. Na consola de administração, em **DNS**, ligar o **MagicDNS** e os **HTTPS Certificates**.
+2. No PC do café (onde corre o Docker): instalar o Tailscale e entrar com essa conta.
+3. Ainda no PC, num terminal: `tailscale serve --bg http://127.0.0.1:8080`. O comando mostra o endereço, do tipo
+   `https://nome-do-pc.nome-da-rede.ts.net`, com **certificado válido** (sem avisos). Fica ativo mesmo depois de reiniciar.
+   Para desligar: `tailscale serve reset`. Para ver o estado: `tailscale serve status`.
+4. Em cada telemóvel: instalar a app Tailscale, entrar (com a mesma conta ou por convite) e deixar ligada.
+5. No telemóvel, abrir o endereço `https://….ts.net`, entrar no CafeGest e *Adicionar ao ecrã principal*.
+
+**Não use `tailscale funnel`**: isso publicava a aplicação na Internet para qualquer pessoa. Para tirar o acesso a um
+telemóvel perdido: consola do Tailscale → *Machines* → remover o dispositivo (e mudar a palavra-passe da conta CafeGest).
+A porta 8080 continua só em `localhost`: quem está no Wi-Fi do café sem Tailscale não chega à aplicação.
 
 ### API e contrato (OpenAPI)
 
 O contrato da API está em [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.0, desenhado primeiro) com os dois esquemas de
-autenticação: sessão (Bearer JWT) e chave de API (`X-API-Key`). O teste `backend/test/openapi.test.js` confirma que o
+autenticação: sessão (Bearer JWT) e chave de API (`X-API-Key`, para outras aplicações; o navegador não precisa). O teste `backend/test/openapi.test.js` confirma que o
 documento é válido, que cada caminho descrito existe e que os protegidos recusam pedidos sem credenciais.
 
 ## Compras, encomendas e preços
 
 - **Fornecedores têm um tipo**: *Encomenda* (o gerente encomenda: Talho, Pastelaria, Padaria, Bebidas) ou *Compra* (vai-se à loja: Supermercado). Produtos sem fornecedor contam como compra.
-- **Planeamento e compras → Lista de compras** separa **Encomendas** (com ligação para a página Encomendas) e **Compras**. A **Checklist** do gestor de stock (e o bot do Telegram) mostram só as Compras.
+- **Planeamento e compras → Lista de compras** separa **Encomendas** (com ligação para a página Encomendas) e **Compras**. A **Checklist** do gestor de stock mostra só as Compras.
 - **Quantidade habitual de encomenda**: se o gerente não a definiu, o item aparece como "sem quantidade definida" com ligação para a ficha do produto.
 - **Quantidades**: abaixo de 1 kg / 1 l mostram-se em g / ml (0,2 kg = 200 g). O stock e os custos continuam em kg / l.
 - **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece no Início com o botão "Registar perda". Produtos sem prazo nunca mostram nada.
@@ -136,6 +146,9 @@ Mapeamento com o formulário (ponto 7) em [docs/plano-de-testes.md](docs/plano-d
 - Restauro: `./scripts/restore.sh backups/cafegest-AAAAMMDD-HHMMSS.sql.gz`
 
 ## HTTPS (opcional)
+
+> Para os telemóveis, o caminho recomendado é o **Tailscale** (secção "Acesso de fora do café"): dá HTTPS válido sem
+> instalar certificados. O modo abaixo serve só para a rede do café, sem Tailscale.
 
 Por omissão o CafeGest corre em **HTTP, só em `localhost`**: sem aviso de certificado e sem nada exposto à rede.
 

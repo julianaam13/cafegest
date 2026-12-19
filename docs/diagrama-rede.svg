@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>
+  </defs>
+  <rect width="1000" height="680" fill="#fff"/>
+  <text x="500" y="28" text-anchor="middle" font-size="20" font-weight="bold">CafeGest — diagrama de rede e implementação</text>
+
+  <!-- Dispositivos -->
+  <rect x="20" y="50" width="250" height="420" rx="12" fill="#eef5ff" stroke="#4a7bd0" stroke-width="2"/>
+  <text x="145" y="75" text-anchor="middle" font-weight="bold" fill="#2a5aa8">Dispositivos do café</text>
+  <rect x="45" y="95" width="200" height="75" rx="8" fill="#fff" stroke="#4a7bd0"/>
+  <text x="145" y="123" text-anchor="middle" font-weight="bold">Gerente</text>
+  <text x="145" y="143" text-anchor="middle" font-size="12">navegador (PC ou telemóvel)</text>
+  <text x="145" y="159" text-anchor="middle" font-size="12">login com palavra-passe</text>
+  <rect x="45" y="195" width="200" height="100" rx="8" fill="#fff" stroke="#4a7bd0"/>
+  <text x="145" y="223" text-anchor="middle" font-weight="bold">Gestor de stock</text>
+  <text x="145" y="243" text-anchor="middle" font-size="12">telemóvel: checklist de compras</text>
+  <text x="145" y="259" text-anchor="middle" font-size="12">guarda a lista e as compras</text>
+  <text x="145" y="275" text-anchor="middle" font-size="12">no telemóvel se não houver rede</text>
+  <text x="145" y="320" text-anchor="middle" font-size="12" fill="#444">No PC do café: http://localhost:8080</text>
+  <text x="145" y="342" text-anchor="middle" font-size="12" fill="#444">Telemóveis (no café ou fora):</text>
+  <text x="145" y="358" text-anchor="middle" font-size="12" fill="#444">app Tailscale + https://…ts.net</text>
+  <text x="145" y="380" text-anchor="middle" font-size="12" fill="#444">(só dispositivos autorizados)</text>
+  <rect x="45" y="405" width="200" height="45" rx="8" fill="#fff" stroke="#999" stroke-dasharray="5 4"/>
+  <text x="145" y="432" text-anchor="middle" font-size="12">Router (sem portas abertas)</text>
+
+  <!-- Servidor -->
+  <rect x="340" y="50" width="450" height="590" rx="12" fill="#f7f7f7" stroke="#555" stroke-width="2"/>
+  <text x="565" y="75" text-anchor="middle" font-weight="bold">Servidor do café (mini-PC com Docker)</text>
+
+  <rect x="360" y="95" width="410" height="140" rx="10" fill="#fff6e5" stroke="#d58a00" stroke-width="2"/>
+  <text x="372" y="115" font-size="12" font-weight="bold" fill="#a56700">frontend_net (rede ligada ao anfitrião)</text>
+  <rect x="380" y="130" width="150" height="95" rx="8" fill="#fff" stroke="#d58a00"/>
+  <text x="455" y="155" text-anchor="middle" font-weight="bold">nginx</text>
+  <text x="455" y="175" text-anchor="middle" font-size="12">HTTP / HTTPS (TLS)</text>
+  <text x="455" y="192" text-anchor="middle" font-size="12">cabeçalhos de segurança</text>
+  <text x="455" y="209" text-anchor="middle" font-size="12">serve a app (PWA)</text>
+  <rect x="570" y="130" width="180" height="95" rx="8" fill="#fff" stroke="#d58a00"/>
+  <text x="660" y="155" text-anchor="middle" font-weight="bold">backend</text>
+  <text x="660" y="175" text-anchor="middle" font-size="12">Node + Express :3000</text>
+  <text x="660" y="192" text-anchor="middle" font-size="12">JWT · chaves de API · RBAC</text>
+  <text x="660" y="209" text-anchor="middle" font-size="12">limite de pedidos · auditoria</text>
+  <rect x="380" y="255" width="170" height="50" rx="8" fill="#fff" stroke="#4a7bd0" stroke-width="2"/>
+  <text x="465" y="276" text-anchor="middle" font-size="13" font-weight="bold">Tailscale serve</text>
+  <text x="465" y="294" text-anchor="middle" font-size="11">no anfitrião · HTTPS válido</text>
+
+  <rect x="360" y="330" width="410" height="290" rx="10" fill="#eaf7ea" stroke="#2f8f3a" stroke-width="2"/>
+  <text x="372" y="350" font-size="12" font-weight="bold" fill="#1f6a28">backend_net (INTERNA: sem Internet nem acesso ao anfitrião)</text>
+  <rect x="380" y="370" width="170" height="90" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="465" y="398" text-anchor="middle" font-weight="bold">MySQL 8</text>
+  <text x="465" y="418" text-anchor="middle" font-size="12">:3306 (sem porta publicada)</text>
+  <text x="465" y="436" text-anchor="middle" font-size="12">utilizador com o mínimo</text>
+  <text x="465" y="450" text-anchor="middle" font-size="12">de privilégios</text>
+  <rect x="590" y="370" width="160" height="90" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="670" y="398" text-anchor="middle" font-weight="bold">backup</text>
+  <text x="670" y="418" text-anchor="middle" font-size="12">cópia diária (mysqldump)</text>
+  <text x="670" y="436" text-anchor="middle" font-size="12">retenção por dias</text>
+  <rect x="380" y="500" width="170" height="60" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="465" y="526" text-anchor="middle" font-size="13" font-weight="bold">volume db_data</text>
+  <text x="465" y="544" text-anchor="middle" font-size="12">dados da aplicação</text>
+  <rect x="590" y="500" width="160" height="60" rx="8" fill="#fff" stroke="#2f8f3a"/>
+  <text x="670" y="526" text-anchor="middle" font-size="13" font-weight="bold">pasta ./backups</text>
+  <text x="670" y="544" text-anchor="middle" font-size="12">no anfitrião</text>
+  <text x="565" y="595" text-anchor="middle" font-size="12" fill="#1f6a28">A BD só é alcançável pelo backend e pelo backup.</text>
+
+  <!-- Internet -->
+  <rect x="830" y="110" width="150" height="250" rx="12" fill="#fdeef0" stroke="#c0392b" stroke-width="2"/>
+  <text x="905" y="135" text-anchor="middle" font-weight="bold" fill="#a02a1e">Internet</text>
+  <rect x="842" y="150" width="126" height="52" rx="8" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+  <text x="905" y="172" text-anchor="middle" font-size="12">Coordenação</text>
+  <text x="905" y="188" text-anchor="middle" font-size="11">Tailscale (login)</text>
+  <rect x="842" y="217" width="126" height="52" rx="8" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+  <text x="905" y="239" text-anchor="middle" font-size="12">Ligação cifrada</text>
+  <text x="905" y="255" text-anchor="middle" font-size="11">telemóvel ↔ PC</text>
+  <rect x="842" y="284" width="126" height="52" rx="8" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+  <text x="905" y="306" text-anchor="middle" font-size="12">Cópia externa</text>
+  <text x="905" y="322" text-anchor="middle" font-size="11">(recomendada)</text>
+
+  <!-- Setas -->
+  <path d="M245,135 L380,170" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M245,250 L380,278" stroke="#4a7bd0" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <text x="255" y="252" font-size="10" font-weight="bold" fill="#2a5aa8" transform="rotate(12 255 252)">WireGuard (Tailscale)</text>
+  <path d="M465,255 L465,225" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <text x="472" y="246" font-size="10" fill="#333">localhost:8080</text>
+  <text x="290" y="142" font-size="11" font-weight="bold" fill="#333" transform="rotate(14 290 142)">HTTP(S)</text>
+  <path d="M530,178 L570,178" stroke="#333" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)" fill="none"/>
+  <path d="M660,225 L560,370" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <text x="625" y="318" font-size="12" font-weight="bold" fill="#333">SQL 3306</text>
+  <path d="M590,415 L550,415" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M465,460 L465,500" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M670,460 L670,500" stroke="#333" stroke-width="2" marker-end="url(#a)" fill="none"/>
+  <path d="M550,268 C700,268 790,240 842,180" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)" fill="none"/>
+  <path d="M550,290 C700,292 800,280 842,248" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)" fill="none"/>
+  <path d="M750,430 Q815,430 830,330 L842,318" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)" fill="none"/>
+
+  <!-- Legenda e notas -->
+  <text x="20" y="500" font-size="13" font-weight="bold">Legenda</text>
+  <line x1="20" y1="518" x2="60" y2="518" stroke="#333" stroke-width="2" marker-end="url(#a)"/><text x="68" y="522" font-size="12">ligação usada sempre</text>
+  <line x1="20" y1="540" x2="60" y2="540" stroke="#888" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)"/><text x="68" y="544" font-size="12">ligação opcional (Internet)</text>
+  <text x="20" y="580" font-size="12" fill="#444">Sem Internet: tudo funciona na rede do</text>
+  <text x="20" y="596" font-size="12" fill="#444">café (no PC); fora do café é preciso Internet.</text>
+  <text x="20" y="620" font-size="12" fill="#444">Sem rede no telemóvel: a checklist guarda</text>
+  <text x="20" y="636" font-size="12" fill="#444">as compras e sincroniza depois, sem duplicar.</text>
+</svg>

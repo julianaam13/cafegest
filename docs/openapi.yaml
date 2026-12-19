@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     API REST do CafeGest, desenhada primeiro (design-first) para a parte que serve a checklist de compras
-    e o acesso por clientes que não são o navegador (bot do Telegram).
+    e o acesso por clientes que não são o navegador (integrações).
     O teste `backend/test/openapi.test.js` confirma que o contrato é válido e que cada caminho documentado existe na aplicação.
 servers:
   - url: http://localhost:8080/api
@@ -307,7 +307,7 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string, maxLength: 60, example: Telegram do café }
+                name: { type: string, maxLength: 60, example: app de compras }
       responses:
         '201':
           description: Criada
@@ -345,7 +345,7 @@ components:
       in: header
       name: X-API-Key
       description: |
-        Chave para clientes que não são o navegador (bot do Telegram). Guarda-se só o hash na base de dados,
+        Chave para clientes que não são o navegador (integrações). Guarda-se só o hash na base de dados,
         tem âmbito limitado (lista de compras, compras e alertas) e pode ser revogada pelo gerente.
   responses:
     Unauthorized: { description: Sem sessão válida, ou chave inválida/revogada }

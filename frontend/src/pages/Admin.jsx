@@ -111,7 +111,7 @@ function ResetPassword({ u, onClose, onDone }) {
   );
 }
 
-// Chaves de API: para o bot do Telegram (ou outros clientes). Só dão acesso à checklist de compras.
+// Chaves de API: para clientes que não são o navegador (ex.: uma app ou integração). Só dão acesso à checklist de compras.
 function ApiKeys({ onChange }) {
   const keys = useLoad(() => get('/api-keys'));
   const [name, setName] = useState('');
@@ -139,7 +139,7 @@ function ApiKeys({ onChange }) {
   return (
     <section className="card">
       <h2>Chaves de API</h2>
-      <p className="muted small-text">Para o bot do Telegram. Cada chave só consegue ver a lista de compras, confirmar compras e ver alertas, e pode ser revogada a qualquer momento.</p>
+      <p className="muted small-text">Para ligar outra aplicação à checklist de compras (opcional; o navegador não precisa). Cada chave só consegue ver a lista de compras, confirmar compras e ver alertas, e pode ser revogada a qualquer momento.</p>
       <Alert>{error}</Alert>
       {created && (
         <div className="alert success">
@@ -149,7 +149,7 @@ function ApiKeys({ onChange }) {
         </div>
       )}
       <form className="filters" onSubmit={create}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome (ex.: Telegram do café)" maxLength={60} required aria-label="Nome da chave" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome (ex.: app de compras)" maxLength={60} required aria-label="Nome da chave" />
         <button className="btn primary">Criar chave</button>
       </form>
       <Loading state={keys} />

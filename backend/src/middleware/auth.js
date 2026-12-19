@@ -4,7 +4,7 @@ import { KEY_RE, keyMatches, scopeAllows } from '../lib/apikeys.js';
 
 // Dois modos de autenticação:
 //  - Bearer <JWT>: sessão do navegador (confirma na BD que a conta continua ativa).
-//  - X-API-Key: clientes não-navegador (bot). A chave age como a conta do gestor de stock, mas só
+//  - X-API-Key: clientes não-navegador (integrações). A chave age como a conta do gestor de stock, mas só
 //    nas rotas permitidas pelo seu âmbito, e pode ser revogada a qualquer momento.
 // Em ambos, desativar a conta tem efeito imediato.
 export function makeAuthenticate({ db, config }) {

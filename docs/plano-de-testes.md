@@ -44,7 +44,7 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
   (o ambiente de desenvolvimento não tinha Docker). Os scripts `teste-falha-bd.sh` e `teste-backup-restore.sh` e o
   `docker-compose.yml` ainda **não foram executados** — corra-os no seu computador e guarde as evidências que geram.
 
-## Checklist de compras, chaves de API, bot e contrato (acrescentado)
+## Checklist de compras, chaves de API, acesso remoto e contrato (acrescentado)
 
 | Caso | Tipo | Esperado | Onde está a evidência |
 |---|---|---|---|
@@ -54,8 +54,9 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
 | Quantidade negativa, lote vazio ou com 101 itens | limite | 400 | `purchases.test.js` |
 | Chave de API fora do âmbito, revogada ou com conta desativada | segurança | 403 / 401 | `backend/test/apikeys.test.js` |
 | Chave de API nunca guardada em claro | segurança | na BD só o hash | `apikeys.test.js` |
-| Chat de Telegram não autorizado | segurança | nenhum pedido à API | `backend/test/bot.test.js` |
-| Falha de rede ao confirmar no bot, repetição | recuperação | mesmo `op_id` nas duas tentativas | `bot.test.js` |
+| Telemóvel com Tailscale abre `https://….ts.net` | normal | sem aviso de certificado; PWA instala | manual (README, "Acesso de fora do café") |
+| Telemóvel sem Tailscale (ou no Wi-Fi do café) tenta `http://IP-do-PC:8080` | segurança | não liga (porta só em localhost) | manual |
+| Dispositivo removido na consola do Tailscale | segurança | deixa de chegar à aplicação | manual |
 | Contrato OpenAPI válido e coerente com as rotas | normal | cada caminho existe; os protegidos dão 401 sem credenciais | `backend/test/openapi.test.js` |
 | Fila offline sobrevive a recarregar e a armazenamento corrompido | recuperação | fila intacta / sem erros | `frontend/test/offlineQueue.test.js` |
 

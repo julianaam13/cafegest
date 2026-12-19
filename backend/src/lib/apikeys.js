@@ -1,4 +1,4 @@
-// Chaves de API para clientes que não são o navegador (ex.: o bot do Telegram).
+// Chaves de API para clientes que não são o navegador (ex.: uma app ou integração).
 // Formato: cg_<8 hex>_<32 hex>. O prefixo identifica a chave; só o hash (SHA-256) fica na BD,
 // por isso uma fuga da BD não revela chaves utilizáveis. A chave completa só se mostra uma vez.
 import crypto from 'node:crypto';

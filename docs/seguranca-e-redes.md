@@ -131,32 +131,56 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 
 ![Diagrama de rede](diagrama-rede.png)
 
-(Versão vetorial: [diagrama-rede.svg](diagrama-rede.svg).) Resumo: os telemóveis/PC do café falam **só HTTPS** com o nginx;
+(Versão vetorial: [diagrama-rede.svg](diagrama-rede.svg).) Resumo: o PC do café usa `http://localhost:8080`; os telemóveis
+entram pelo **Tailscale** (rede privada cifrada, HTTPS válido em `*.ts.net`), que entrega os pedidos ao nginx em localhost;
 o nginx fala com o backend na `frontend_net`; o backend fala com a base de dados na `backend_net`, que é **interna**
 (sem Internet nem acesso ao anfitrião) e onde a BD não publica nenhuma porta. A Internet só é usada em saída, e só
-para o bot do Telegram (opcional) e para uma cópia externa dos backups (recomendada).
+para o Tailscale (coordenação e ligação cifrada com os telemóveis) e para uma cópia externa dos backups (recomendada).
 
 ## 5.1. O que acontece quando a ligação falha
 
 | Falha | Efeito | Reação |
 |---|---|---|
-| **Internet do café em baixo** | Nenhum, no trabalho diário (tudo corre na rede local). | Automática |
+| **Internet do café em baixo** | O PC do café continua a funcionar. Os telemóveis (Tailscale) não chegam ao servidor: a checklist guarda as compras e sincroniza quando a ligação voltar. | Automática |
+| **Telemóvel sem rede (na loja)** | A checklist guardada continua a abrir; as compras ficam numa fila e sincronizam sem duplicar. | Automática |
+| **Tailscale em baixo ou app desligada** | Como "sem rede" no telemóvel; o PC do café não é afetado. | Ligar a app Tailscale |
 | **Wi-Fi/LAN em baixo** | Os telemóveis não chegam ao servidor: a aplicação mostra erro de ligação e nada se perde, porque nada foi enviado. | Reentrar quando voltar |
 | **Servidor em baixo** | Indisponível até voltar. | `docker compose up -d`; backup se houver dano |
 | **Base de dados em baixo** | A API responde 503 com mensagem clara; o resto do sistema continua de pé (testado em `teste-falha-bd.sh`). | Recuperação por backup |
 | **Pedido a falhar a meio** | Operações compostas (ex.: movimentos de stock) são transações: ou entram completas ou não entram. | Automática |
 
-**Limitação assumida:** não há modo offline com sincronização. Seria útil para quem faz compras fora do café, mas obriga
-a resolver conflitos de dados (duas pessoas a alterar o mesmo stock). Fica como trabalho futuro (ver `limitacoes-e-proximos-passos.md`).
+**Limitação assumida:** só a checklist de compras funciona sem rede (com sincronização sem duplicados). As outras páginas
+precisam de ligação, porque sincronizar alterações feitas por duas pessoas ao mesmo stock obrigaria a resolver conflitos.
 
-## Chaves de API e clientes não-navegador (bot do Telegram)
+## Acesso remoto: porquê Tailscale (e não Telegram nem abrir portas)
 
-Os clientes que não são o navegador (o bot) autenticam-se com uma **chave de API** (`X-API-Key`), em vez de uma sessão:
+Ameaças consideradas: tentativas de adivinhar palavras-passe por estranhos, interceção do tráfego, falhas na própria
+aplicação ao alcance de qualquer pessoa, perda de um telemóvel autorizado, e dados do café em serviços de terceiros.
+
+| Opção | Servidor exposto à Internet | Quem chega à aplicação | Terceiros veem dados | Offline com fila |
+|---|---|---|---|---|
+| Abrir porta no router / Tailscale Funnel | **Sim** | Qualquer pessoa com o endereço | Não / tráfego passa pelo serviço | Sim |
+| Bot de Telegram | Não (só ligações de saída) | Chats autorizados | **Sim** (bots sem cifragem ponta a ponta) | Não |
+| **Tailscale (sem Funnel)** — escolhido | **Não** | **Só dispositivos aprovados** | Não (WireGuard ponta a ponta; o serviço só coordena) | Sim |
+
+- **Decisão:** acesso remoto só por Tailscale (`tailscale serve`, nunca `funnel`). É um modelo de confiança zero: estar
+  na Internet, ou até no Wi-Fi do café, não chega; é preciso ser um dispositivo aprovado *e* ter conta no CafeGest.
+- **HTTPS válido sem domínio próprio:** o Tailscale emite o certificado para `*.ts.net`, por isso a PWA instala-se e
+  o service worker funciona, sem a CA local nem avisos no navegador.
+- **Superfície de ataque:** a porta da aplicação continua só em `127.0.0.1`; não há portas abertas no router.
+- **Risco residual:** um telemóvel autorizado perdido ou roubado. Mitigação: bloqueio de ecrã, remover o dispositivo na
+  consola do Tailscale, mudar a palavra-passe da conta CafeGest; as sessões expiram em 2 h.
+- **Contrapartida:** é preciso instalar a app Tailscale uma vez em cada telemóvel (fica ligada em segundo plano).
+- O bot do Telegram que existia como alternativa foi retirado por estes motivos.
+
+## Chaves de API e clientes não-navegador
+
+Outras aplicações (não o navegador) podem autenticar-se com uma **chave de API** (`X-API-Key`), em vez de uma sessão.
+Hoje nenhuma parte do CafeGest precisa delas; ficam como ponto de integração, com estas proteções:
 
 - **Só o hash (SHA-256) fica na base de dados**; a chave completa só aparece uma vez, ao ser criada. Uma fuga da BD não dá chaves utilizáveis.
 - **Âmbito mínimo ("checklist")**: ver a lista de compras, confirmar compras e ver alertas. Uma chave não consegue gerir contas, criar chaves, nem sequer ler produtos (testado: 403).
 - **Revogável a qualquer momento** pelo gerente; revogar, errar a chave ou desativar a conta dão 401 imediatamente. Cada uso fica na auditoria com o nome da chave.
-- **Menor privilégio no bot:** não tem acesso à base de dados nem à rede interna; só fala com a API. Só responde aos chats autorizados (`TELEGRAM_CHATS`) e o token fica no `.env`.
 - **Comparação em tempo constante** (`timingSafeEqual`) e prefixo público para localizar a chave sem a expor.
 
 ## Sincronização offline sem duplicados

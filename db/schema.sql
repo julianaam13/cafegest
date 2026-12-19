@@ -147,7 +147,7 @@ CREATE TABLE dish_sales (
   CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- Chaves de API (ex.: bot do Telegram). Só se guarda o hash; âmbito limitado à checklist de compras.
+-- Chaves de API (clientes que não são o navegador). Só se guarda o hash; âmbito limitado à checklist de compras.
 CREATE TABLE api_keys (
   id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name         VARCHAR(60) NOT NULL,
