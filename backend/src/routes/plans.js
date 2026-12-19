@@ -4,7 +4,8 @@ import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { computeLevelRestock, computeShoppingPlan, mondayOf } from '../lib/logic.js';
-import { entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
+import { addDays, entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
+import { WEEKS_BACK, suggestDoses } from '../lib/doseSuggestions.js';
 
 const fmtDay = (d) => d.split('-').reverse().slice(0, 2).join('/');
 
@@ -37,6 +38,36 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
       [week],
     );
   }
+
+  // Sugestões de doses para os pratos planeados de hoje até daqui a 2 semanas (ou só numa semana, com ?week=),
+  // comparando com as vendas do mesmo dia da semana nas últimas 4 semanas.
+  r.get('/plans/dose-suggestions', requirePerm('plan:write'), ah(async (req, res) => {
+    const t = today();
+    let from = t;
+    let to = addDays(mondayOf(t), 13);
+    if (req.query.week) {
+      const w = weekParam(req.query.week);
+      from = w < t ? t : w;
+      to = addDays(w, 6);
+    }
+    const since = addDays(from, -7 * WEEKS_BACK);
+    const rows = await db.query(
+      `SELECT DATE_FORMAT(DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY), '%Y-%m-%d') AS date, e.recipe_id, r.name, e.portions
+         FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id JOIN recipes r ON r.id = e.recipe_id
+        WHERE DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) BETWEEN ? AND ?`,
+      [since, to],
+    );
+    const sales = await db.query("SELECT recipe_id, DATE_FORMAT(sale_date, '%Y-%m-%d') AS d, qty_sold FROM dish_sales WHERE sale_date BETWEEN ? AND ?", [since, t]);
+    const sold = new Map(sales.map((x) => [`${x.recipe_id}:${String(x.d).slice(0, 10)}`, Number(x.qty_sold)]));
+    const planned = new Map();
+    const entries = [];
+    for (const x of rows) {
+      const d = String(x.date).slice(0, 10);
+      if (d < t) planned.set(`${x.recipe_id}:${d}`, (planned.get(`${x.recipe_id}:${d}`) || 0) + Number(x.portions));
+      else if (d >= from) entries.push({ date: d, recipe_id: x.recipe_id, name: x.name, portions: Number(x.portions) });
+    }
+    res.json({ from, to, suggestions: suggestDoses({ entries, sold, planned, today: t }) });
+  }));
 
   r.get('/plans/:week', requirePerm('plan:read'), ah(async (req, res) => {
     const week = weekParam(req.params.week);

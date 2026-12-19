@@ -243,6 +243,20 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Já existe uma alteração marcada para depois desta data }
+  /plans/dose-suggestions:
+    get:
+      tags: [Planeamento]
+      summary: Sugestões de doses a partir das vendas reais (só o gerente)
+      description: >-
+        Para os pratos planeados de hoje até ao fim da próxima semana (ou só na semana indicada), compara com as vendas
+        do mesmo dia da semana nas últimas 4 semanas (mínimo 2 registos). Sugere aumentar se esgotou ou vende mais,
+        e diminuir se vende 80% ou menos do planeado.
+      parameters:
+        - { name: week, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200': { description: '{ from, to, suggestions: [{ date, recipe_id, name, planned, avg_sold, suggested, reason }] }' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /plans/entries:
     post:
       tags: [Planeamento]
