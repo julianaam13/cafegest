@@ -5,9 +5,12 @@ import { useAuth } from '../auth.jsx';
 import { Alert, DEFAULT_CATEGORIES, PageHead, UNITS, fmtDate, fmtEur, fmtNum } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 import {
-  ChangeWhen, ConflictChoices, DayPicker, IngredientRows, addToPlan, buildItems, dayLong, daysError, factorOf, norm, okQty,
-  rowFromPerDose, sameItems, toNum, unitOptions,
+  ChangeWhen, IngredientRows, PlanDays, buildItems, factorOf, norm, okQty, rowFromPerDose, sameItems, toNum, unitOptions,
 } from '../lib/recipeTools.jsx';
+import { planFlows } from '../assistant/planFlow.jsx';
+import { productFlows } from '../assistant/productFlow.jsx';
+import { orderFlows } from '../assistant/orderFlow.jsx';
+import { supplierFlows } from '../assistant/supplierFlow.jsx';
 
 // "2 kg", "200 g", "1,5" (na unidade do produto) -> quantidade na unidade do produto
 function parseQty(text, unit) {
@@ -35,21 +38,33 @@ export default function Assistant() {
 
   const say = (content, from = 'bot') => setMsgs((m) => [...m, { id: ++seq.current, from, content }]);
   const ask = (s) => setStep(s);
+  // As conversas de cada tema estão em ../assistant/*.jsx e usam estas funções
+  const bot = { say, ask, setStep, can, guard: (fn) => guard(fn), again: (...x) => again(...x), start: (...x) => start(...x) };
+  const plan = planFlows(bot);
+  const product = productFlows(bot);
+  const order = orderFlows(bot);
+  const supplier = supplierFlows(bot);
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' }); }, [msgs, step]);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (params.get('fluxo') === 'receita' && can('recipes:read')) recipeFlow(); else start();
+    const f = params.get('fluxo');
+    if (f === 'receita' && can('recipes:read')) recipeFlow();
+    else if (f === 'plano' && can('plan:read')) plan.planFlow();
+    else if (f === 'doses' && can('plan:write')) plan.suggestionsFlow();
+    else start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function start(greeting = 'O que quer fazer?') {
     const options = [
       can('recipes:read') && [can('recipes:write') ? 'Receitas: ver, criar ou editar' : 'Ver uma receita', recipeFlow],
-      can('stock:write') && ['Adicionar um produto ao stock', productFlow],
-      can('orders:create') && ['Fazer uma encomenda', orderFlow],
+      can('plan:read') && [can('plan:write') ? 'Planeamento da semana: ver ou alterar' : 'Ver o planeamento da semana', plan.planFlow],
+      can('stock:read') && [can('stock:write') ? 'Produtos: ver, criar ou editar' : 'Ver um produto', product.productFlow],
+      can('orders:read') && ['Encomendas', order.orderMenu],
+      can('suppliers:read') && [can('suppliers:write') ? 'Fornecedores: ver, criar ou editar' : 'Ver um fornecedor', supplier.supplierFlow],
       can('stock:read') && ['Ver o que precisa de atenção', attentionFlow],
     ].filter(Boolean);
     say(greeting);
@@ -263,86 +278,23 @@ export default function Assistant() {
     } });
   }
 
-  // ---------------- Produto ----------------
-  async function productFlow() {
-    const cats = await get('/products/categories').catch(() => []);
-    const categories = [...new Set([...DEFAULT_CATEGORIES, ...cats])];
-    const p = {};
-    const finish = () => guard(async () => {
-      await post('/products', {
-        name: p.name, category: p.category, unit: p.unit, track_mode: p.mode,
-        ...(p.mode === 'quantidade' ? { min_qty: p.min || 0, ...(p.qty ? { qty: p.qty } : {}) } : {}),
-      });
-      again(`"${p.name}" adicionado ao stock.`, [['Adicionar outro produto', productFlow]]);
-    });
-    const choiceOrOther = (question, options, key, next, otherText) => {
-      say(question);
-      ask({ kind: 'choice', options: [...options, 'Outra…'], onAnswer: (v) => {
-        if (v !== 'Outra…') { p[key] = v; return next(); }
-        say(otherText);
-        return ask({ kind: 'text', maxLength: 50, onAnswer: (t) => { p[key] = t; next(); } });
-      } });
-    };
-    const askQty = () => {
-      say('Quantidade mínima? (abaixo disto aparece o alerta; escreva 0 se não interessa)');
-      ask({ kind: 'text', placeholder: '0', validate: (v) => (/^\d+([.,]\d{1,3})?$/.test(v.trim()) ? '' : 'Escreva um número, ex.: 2 ou 1,5'),
-        onAnswer: (v) => { p.min = v.replace(',', '.'); say('Quantidade que há agora em stock? (0 se ainda não chegou)');
-          ask({ kind: 'text', placeholder: '0', validate: (x) => (/^\d+([.,]\d{1,3})?$/.test(x.trim()) ? '' : 'Escreva um número, ex.: 10'),
-            onAnswer: (x) => { p.qty = x.replace(',', '.'); finish(); } }); } });
-    };
-    say('Qual é o nome do produto?');
-    ask({ kind: 'text', maxLength: 100, onAnswer: (name) => {
-      p.name = name;
-      choiceOrOther('Em que categoria fica?', categories, 'category', () => {
-        choiceOrOther('Em que unidade se mede?', UNITS, 'unit', () => {
-          say('Como quer controlar o stock?');
-          ask({ kind: 'choice', options: ['Por quantidade', 'Por nível (há / pouco / acabou)'], onAnswer: (m) => {
-            p.mode = m === 'Por quantidade' ? 'quantidade' : 'nivel';
-            if (p.mode === 'quantidade') askQty(); else finish();
-          } });
-        }, 'Escreva a unidade:');
-      }, 'Escreva o nome da nova categoria:');
-    } });
-  }
-
-  // ---------------- Encomenda ----------------
-  function orderFlow() {
-    say('Que produto quer encomendar? Escreva parte do nome.');
-    ask({ kind: 'text', maxLength: 50, onAnswer: (term) => guard(async () => {
-      const found = (await get(`/products?search=${encodeURIComponent(term)}`)).slice(0, 6);
-      const labels = found.map((p) => p.name);
-      say(found.length ? 'Encontrei isto. Qual deles?' : 'Não encontrei nenhum produto com esse nome.');
-      ask({ kind: 'choice', options: [...labels, 'Outro (item avulso)'], onAnswer: (l) => {
-        const prod = found.find((p) => p.name === l);
-        if (prod) return orderQty({ product_id: prod.id, name: prod.name, unit: prod.unit });
-        say('Como se chama o item?');
-        return ask({ kind: 'text', maxLength: 120, onAnswer: (name) => {
-          say('Em que unidade?');
-          ask({ kind: 'choice', options: UNITS.slice(0, 6), onAnswer: (unit) => orderQty({ item_name: name, name, unit }) });
-        } });
-      } });
-    }) });
-  }
-  function orderQty(item) {
-    say(`Que quantidade de "${item.name}" (${item.unit})?`);
-    ask({ kind: 'text', placeholder: 'Ex.: 5', validate: (v) => (okQty(v) ? '' : 'Escreva um número maior que zero.'),
-      onAnswer: (qty) => guard(async () => {
-        await post('/orders', { items: [{ product_id: item.product_id, item_name: item.item_name, qty: qty.trim(), unit: item.unit }] });
-        again(`Encomenda criada: ${fmtNum(toNum(qty))} ${item.unit} de ${item.name}.`, [['Fazer outra encomenda', orderFlow]]);
-        say(<Link to="/encomendas">Ir para encomendas →</Link>);
-      }) });
-  }
-
   // ---------------- Atenção ----------------
   function attentionFlow() {
     guard(async () => {
-      const a = await get('/alerts');
+      const [a, sugg] = await Promise.all([
+        get('/alerts'),
+        can('plan:write') ? get('/plans/dose-suggestions').then((r) => r.suggestions).catch(() => []) : Promise.resolve([]),
+      ]);
       const lines = [];
       lines.push(a.to_order_count ? `${a.to_order_count} encomenda(s) por fazer${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
       lines.push(a.low.length ? `Stock baixo: ${a.low.map((p) => p.name).join(', ')}.` : 'Nenhum produto abaixo do mínimo.');
       lines.push((a.shelf || []).length ? `Prazo ultrapassado: ${a.shelf.map((p) => p.name).join(', ')}.` : 'Nenhum produto com o prazo ultrapassado.');
+      if (can('plan:write')) lines.push(sugg.length ? `${sugg.length} prato(s) com doses a rever pelas vendas.` : 'As doses planeadas estão de acordo com as vendas.');
       say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}><Link to="/encomendas">Encomendas</Link> · <Link to="/planeamento">Lista de compras</Link></div></>);
-      again('Mais alguma coisa?');
+      again('Mais alguma coisa?', [
+        ...(a.to_order_count || a.waiting_count ? [['Tratar das encomendas', order.orderMenu]] : []),
+        ...(sugg.length ? [['Ver sugestões de doses', plan.suggestionsFlow]] : []),
+      ]);
     });
   }
 
@@ -444,51 +396,6 @@ function RecipeReview({ ctx, showPrice, onCancel, onSaved }) {
         <button className="btn primary" onClick={save} disabled={saving}>{saving ? 'A guardar…' : 'Guardar receita'}</button>
         {!editing && <button className="btn" onClick={() => setEditing(true)} disabled={saving}>Corrigir</button>}
         <button className="btn" onClick={onCancel} disabled={saving}>Cancelar</button>
-      </div>
-    </div>
-  );
-}
-
-// Escolher os dias (com doses), confirmar e resolver pratos repetidos
-function PlanDays({ rec, doses, onCancel, onDone }) {
-  const [days, setDays] = useState([]);
-  const [stage, setStage] = useState('pick'); // pick | confirm | conflicts
-  const [conflicts, setConflicts] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function send(choices = {}) {
-    setBusy(true); setError('');
-    try {
-      const r = await addToPlan(rec.id, days, choices);
-      if (r.conflicts) { setConflicts(r.conflicts); setStage('conflicts'); setBusy(false); return; }
-      const n = days.filter((d) => choices[d.date] !== 'skip').length;
-      onDone(n ? `Pronto: "${rec.name}" está no plano em ${n} dia(s).` : 'Não acrescentei nenhum dia.');
-    } catch (e) { setError(e.message); setBusy(false); }
-  }
-
-  if (stage === 'conflicts') return <ConflictChoices conflicts={conflicts} onDone={send} onCancel={onCancel} />;
-  if (stage === 'confirm') {
-    return (
-      <div className="review">
-        <p>Vou acrescentar <strong>{rec.name}</strong>:</p>
-        <ul className="plain">{days.map((d) => <li key={d.date}>{dayLong(d.date)}: {d.portions} doses</li>)}</ul>
-        <Alert>{error}</Alert>
-        <div className="actions">
-          <button className="btn primary" onClick={() => send()} disabled={busy}>Confirmar</button>
-          <button className="btn" onClick={() => setStage('pick')} disabled={busy}>Corrigir</button>
-          <button className="btn" onClick={onCancel} disabled={busy}>Cancelar</button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="review">
-      <DayPicker days={days} onChange={setDays} defaultPortions={doses} />
-      <Alert>{error}</Alert>
-      <div className="actions">
-        <button className="btn primary" disabled={!days.length} onClick={() => { const e = daysError(days); if (e) setError(e); else { setError(''); setStage('confirm'); } }}>Continuar</button>
-        <button className="btn" onClick={onCancel}>Cancelar</button>
       </div>
     </div>
   );
