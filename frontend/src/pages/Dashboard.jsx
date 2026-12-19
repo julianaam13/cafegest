@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Loading, PageHead, useLoad } from '../ui.jsx';
+import { Alert, Badge, Loading, PageHead, fmtNum, useLoad } from '../ui.jsx';
+import { dayShort } from '../lib/recipeTools.jsx';
 import { fmtQty } from '../lib/units.js';
 
 const LEVEL_TXT = { pouco: 'pouco', acabou: 'acabou' };
@@ -24,6 +25,9 @@ const stockLink = (name) => `/stock?produto=${encodeURIComponent(name)}`;
 export default function Dashboard() {
   const { user, can } = useAuth();
   const alerts = useLoad(() => get('/alerts'));
+  // Doses a rever pelas vendas reais (só o gerente planeia)
+  const doses = useLoad(() => (can('plan:write') ? get('/plans/dose-suggestions') : Promise.resolve(null)));
+  const sugg = doses.data?.suggestions || [];
   const [msg, setMsg] = useState('');
   const a = alerts.data;
 
@@ -101,6 +105,24 @@ export default function Dashboard() {
               </ul>
             )}
           </section>
+
+          {can('plan:write') && (
+            <section className="card">
+              <h2>Ajustar doses <span className="count">{sugg.length}</span> <Link to="/assistente?fluxo=doses" className="go-all">Rever no assistente</Link></h2>
+              {sugg.length === 0 ? <p className="muted">As doses planeadas estão de acordo com as vendas.</p> : (
+                <ul className="list go">
+                  {sugg.slice(0, 6).map((x) => (
+                    <GoRow key={`${x.date}-${x.recipe_id}`} to={`/planeamento?semana=${x.date}`} side={<span className="muted">{x.planned} → <strong>{x.suggested}</strong></span>}>
+                      {x.name}
+                      <small className="muted">{dayShort(x.date)} · {x.reason === 'sobra' ? `vende ~${fmtNum(x.avg_sold)}` : x.reason === 'esgotou' ? `esgotou ${x.sold_out}x` : `vende tudo (~${fmtNum(x.avg_sold)})`}</small>
+                    </GoRow>
+                  ))}
+                </ul>
+              )}
+              {sugg.length > 6 && <p className="muted small-text">… e mais {sugg.length - 6}.</p>}
+              <p className="muted small-text">Compara com as vendas do mesmo dia da semana nas últimas 4 semanas.</p>
+            </section>
+          )}
         </div>
       )}
     </>

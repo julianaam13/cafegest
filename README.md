@@ -34,7 +34,9 @@ são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as cont
 ### Assistente (sem IA)
 
 Em **Assistente** há um guia que faz uma pergunta de cada vez, com botões, para quem não sabe onde está cada coisa:
-receitas (ver, criar ou editar pelo nome), produtos, encomendas e "o que precisa de atenção". Mostra um resumo e
+receitas (ver, criar ou editar pelo nome), plano da semana (acrescentar, mudar doses, trocar, mudar de dia, remover,
+copiar a semana anterior), produtos (ver, criar, editar, entradas/saídas), fornecedores, encomendas (criar, "já encomendei",
+"chegou" com preço) e "o que precisa de atenção". Cada pessoa só vê o que o seu perfil permite. Mostra um resumo e
 só grava quando se confirma. Não usa inteligência artificial: as receitas são as do café (quem cozinha sabe-as) e
 a app só faz as contas (doses, stock, compras, custos). Ao escrever um ingrediente sugere a quantidade média por dose
 que o café já usa noutros pratos.
@@ -52,6 +54,10 @@ que o café já usa noutros pratos.
   impacto (dias do plano afetados, o que muda na lista de compras, custo por dose). Os dias anteriores continuam com a
   receita antiga, por isso o histórico não muda. O stock não é tocado.
 - Se o plano for alterado noutro separador enquanto se edita, ao guardar a página avisa e pede para recarregar.
+- **Ajustar doses pelas vendas**: no Início (só o gerente) e no assistente aparecem os pratos planeados cujas doses não
+  batem com as vendas do mesmo dia da semana nas últimas 4 semanas (pelo menos 2 registos em Vendas → Pratos).
+  Sugere diminuir se vende 80% ou menos do planeado, e aumentar se vende tudo ou esgotou. É só uma sugestão: aplica-se
+  com um clique no assistente.
 
 ### Checklist de compras (também sem ligação)
 
