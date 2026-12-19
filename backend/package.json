@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test test/api.test.js test/costs.test.js test/assistant.test.js test/config.test.js test/logic.test.js test/validate.test.js test/apikeys.test.js test/purchases.test.js test/pricing.test.js test/bot.test.js test/openapi.test.js",
+    "test": "node --test test/api.test.js test/costs.test.js test/migrate.test.js test/recipes.test.js test/config.test.js test/logic.test.js test/validate.test.js test/apikeys.test.js test/purchases.test.js test/pricing.test.js test/bot.test.js test/openapi.test.js",
     "test:e2e": "node --test --test-concurrency=1 test-e2e/e2e.test.js"
   },
   "dependencies": {

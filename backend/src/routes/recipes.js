@@ -5,45 +5,62 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { can } from '../permissions.js';
 import { recipeCost, weeklyNeeds, weeklyPortions } from '../lib/costs.js';
 import { todayStr } from '../lib/http.js';
+import { BASE_DATE, currentItems, groupVersions, impactOf, versionAt } from '../lib/recipeVersions.js';
 
 // Receitas/pratos: cada receita tem ingredientes com a quantidade necessária por dose.
+// Os ingredientes têm versões (valid_from): uma alteração pode começar hoje ou numa data futura,
+// e os dias que já passaram mantêm a receita que se usou.
 export default function recipeRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
+  const today = () => todayStr(config.timezone);
+
+  function parseItems(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'A receita precisa de pelo menos um ingrediente');
+    if (raw.length > 60) throw new HttpError(400, 'Demasiados ingredientes (máximo 60)');
+    const seen = new Set();
+    return raw.map((it, i) => {
+      const productId = v.id(it?.product_id, `ingrediente ${i + 1}: produto`);
+      if (seen.has(productId)) throw new HttpError(400, 'Ingrediente repetido na receita');
+      seen.add(productId);
+      // 3 casas decimais (a BD guarda assim): 1 kg para 3 doses = 0,333 kg por dose
+      const qty = Math.round(v.quantity(it?.qty, `ingrediente ${i + 1}: quantidade por dose`) * 1000) / 1000;
+      if (qty <= 0) throw new HttpError(400, `Ingrediente ${i + 1}: quantidade por dose demasiado pequena`);
+      return { product_id: productId, qty };
+    });
+  }
 
   function parseBody(b) {
     const name = v.str(b.name, 'nome', { max: 100 });
     const instructions = v.str(b.instructions, 'instruções', { max: 5000, optional: true });
-    if (!Array.isArray(b.items) || b.items.length === 0) throw new HttpError(400, 'A receita precisa de pelo menos um ingrediente');
-    if (b.items.length > 60) throw new HttpError(400, 'Demasiados ingredientes (máximo 60)');
-    const seen = new Set();
-    const items = b.items.map((it, i) => {
-      const productId = v.id(it?.product_id, `ingrediente ${i + 1}: produto`);
-      if (seen.has(productId)) throw new HttpError(400, 'Ingrediente repetido na receita');
-      seen.add(productId);
-      return { product_id: productId, qty: v.quantity(it?.qty, `ingrediente ${i + 1}: quantidade por dose`) };
-    });
+    const items = parseItems(b.items);
     const price = b.sale_price === undefined || b.sale_price === null || b.sale_price === '' ? null : v.quantity(b.sale_price, 'preço de venda', { allowZero: true, max: 10000 });
     const weekly = b.weekly_portions === undefined || b.weekly_portions === null || b.weekly_portions === '' ? null : v.integer(b.weekly_portions, 'pratos por semana', { min: 0, max: 100000 });
     return { name, instructions, items, price, weekly };
   }
 
-  async function writeItems(q, recipeId, items) {
-    await q('DELETE FROM recipe_items WHERE recipe_id = ?', [recipeId]);
+  async function writeItems(q, recipeId, items, validFrom = BASE_DATE) {
+    await q('DELETE FROM recipe_items WHERE recipe_id = ? AND valid_from = ?', [recipeId, validFrom]);
     for (const it of items) {
-      await q('INSERT INTO recipe_items (recipe_id, product_id, qty) VALUES (?, ?, ?)', [recipeId, it.product_id, it.qty]);
+      await q('INSERT INTO recipe_items (recipe_id, valid_from, product_id, qty) VALUES (?, ?, ?, ?)', [recipeId, validFrom, it.product_id, it.qty]);
     }
+  }
+
+  // Ingredientes de todas as receitas em vigor hoje, com o custo médio de cada produto
+  async function itemsToday(cols = 'ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.unit_cost') {
+    return currentItems(await db.query(`SELECT ${cols} FROM recipe_items ri JOIN products p ON p.id = ri.product_id`), today());
   }
 
   r.get('/recipes', requirePerm('recipes:read'), ah(async (req, res) => {
     const rows = await db.query(
-      `SELECT r.id, r.name, r.instructions, r.sale_price, r.weekly_portions, COUNT(ri.product_id) AS n_items
-         FROM recipes r LEFT JOIN recipe_items ri ON ri.recipe_id = r.id
-        GROUP BY r.id, r.name, r.instructions, r.sale_price, r.weekly_portions ORDER BY r.name`,
+      'SELECT r.id, r.name, r.instructions, r.sale_price, r.weekly_portions FROM recipes r ORDER BY r.name',
     );
+    const items = await itemsToday();
+    const count = new Map();
+    for (const it of items) count.set(it.recipe_id, (count.get(it.recipe_id) || 0) + 1);
+    for (const x of rows) x.n_items = count.get(x.id) || 0;
     if (!can(req.user.role, 'stats:read')) {
       return res.json(rows.map(({ sale_price, ...x }) => x)); // preços e custos só para o gerente
     }
-    const items = await db.query('SELECT ri.recipe_id, ri.qty, p.unit_cost FROM recipe_items ri JOIN products p ON p.id = ri.product_id');
     const by = new Map();
     for (const it of items) { if (!by.has(it.recipe_id)) by.set(it.recipe_id, []); by.get(it.recipe_id).push(it); }
     return res.json(rows.map((x) => {
@@ -62,10 +79,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     const recs = await db.query('SELECT id, name, weekly_portions FROM recipes ORDER BY name');
     const sold = await db.query('SELECT recipe_id, SUM(qty_sold) AS n FROM dish_sales WHERE sale_date BETWEEN ? AND ? GROUP BY recipe_id', [from, to]);
     const soldBy = new Map(sold.map((x) => [x.recipe_id, Number(x.n)]));
-    const items = await db.query(
-      `SELECT ri.recipe_id, ri.product_id, ri.qty, p.name, p.unit, p.unit_cost, p.qty AS stock
-         FROM recipe_items ri JOIN products p ON p.id = ri.product_id`,
-    );
+    const items = await itemsToday('ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit, p.unit_cost, p.qty AS stock');
     const stockBy = new Map(items.map((x) => [x.product_id, Number(x.stock)]));
     const showCost = can(req.user.role, 'stats:read');
     const list = recs.map((x) => ({
@@ -78,19 +92,78 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     res.json({ weeks, ...out });
   }));
 
+  // Quantidade média por dose de cada produto nas receitas atuais (sugestão ao escrever uma receita)
+  r.get('/recipes/ingredient-averages', requirePerm('recipes:read'), ah(async (req, res) => {
+    const items = await itemsToday('ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.unit');
+    const by = new Map();
+    for (const it of items) {
+      const x = by.get(it.product_id) || { product_id: it.product_id, unit: it.unit, sum: 0, n: 0 };
+      x.sum += Number(it.qty); x.n += 1;
+      by.set(it.product_id, x);
+    }
+    res.json([...by.values()].map(({ sum, ...x }) => ({ ...x, avg_qty: Math.round((sum / x.n) * 1000) / 1000 })));
+  }));
+
+  // O que muda se a receita passar a ter estes ingredientes a partir de uma data:
+  // dias do plano afetados, diferença nas quantidades a comprar e custo por dose antes/depois.
+  r.post('/recipes/impact', requirePerm('recipes:write'), ah(async (req, res) => {
+    const b = req.body || {};
+    const items = parseItems(b.items);
+    const from = b.valid_from ? v.date(b.valid_from, 'data de início') : today();
+    if (from < today()) throw new HttpError(400, 'A alteração não pode começar num dia que já passou');
+    const recipeId = b.recipe_id ? v.id(b.recipe_id, 'receita') : null;
+    let versions = [];
+    let entries = [];
+    if (recipeId) {
+      const rows = await db.query('SELECT recipe_id, valid_from, product_id, qty FROM recipe_items WHERE recipe_id = ?', [recipeId]);
+      versions = groupVersions(rows).get(recipeId) || [];
+      entries = (await db.query(
+        `SELECT DATE_FORMAT(DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY), '%Y-%m-%d') AS date, e.portions
+           FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id
+          WHERE e.recipe_id = ? AND DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) >= ?
+          ORDER BY date`,
+        [recipeId, from],
+      )).map((e) => ({ date: String(e.date).slice(0, 10), portions: Number(e.portions) }));
+      // Sem substituir uma alteração já marcada para mais tarde, os dias a partir dela não mudam
+      const later = versions.find((x) => x.valid_from > from);
+      if (later && b.replace_future !== true) entries = entries.filter((e) => e.date < later.valid_from);
+    }
+    const products = await db.query('SELECT id, name, unit, unit_cost FROM products');
+    const pBy = new Map(products.map((p) => [p.id, p]));
+    const withCost = (list) => list.map((i) => ({ qty: i.qty, unit_cost: pBy.get(i.product_id)?.unit_cost ?? null }));
+    const before = recipeId ? (versionAt(versions, from)?.items || []) : [];
+    const changes = impactOf({ versions, items, entries }).map((c) => ({ ...c, name: pBy.get(c.product_id)?.name, unit: pBy.get(c.product_id)?.unit }));
+    const out = { valid_from: from, days: entries, changes };
+    if (can(req.user.role, 'stats:read')) {
+      const a = recipeCost(withCost(before));
+      const c = recipeCost(withCost(items));
+      Object.assign(out, { cost_before: recipeId ? a.cost : null, cost_after: c.cost, missing_costs: c.missing });
+    }
+    res.json(out);
+  }));
+
   r.get('/recipes/:id', requirePerm('recipes:read'), ah(async (req, res) => {
     const id = v.id(req.params.id);
     const rows = await db.query('SELECT id, name, instructions, sale_price, weekly_portions FROM recipes WHERE id = ?', [id]);
     if (!rows.length) throw notFound('Receita não encontrada');
-    const items = await db.query(
-      `SELECT ri.product_id, ri.qty, p.name, p.unit
+    const all = await db.query(
+      `SELECT ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit
          FROM recipe_items ri JOIN products p ON p.id = ri.product_id
         WHERE ri.recipe_id = ? ORDER BY p.name`,
       [id],
     );
+    const versions = groupVersions(all).get(id) || [];
+    const t = today();
+    const clean = (list) => list.map(({ recipe_id, valid_from, ...i }) => i);
+    const current = versionAt(versions, t);
     const rec = { ...rows[0], sale_price: rows[0].sale_price === null ? null : Number(rows[0].sale_price) };
     if (!can(req.user.role, 'stats:read')) delete rec.sale_price;
-    res.json({ ...rec, items });
+    res.json({
+      ...rec,
+      items: clean(current?.items || []),
+      // alterações já marcadas para dias futuros
+      scheduled: versions.filter((x) => x.valid_from > t).map((x) => ({ valid_from: x.valid_from, items: clean(x.items) })),
+    });
   }));
 
   r.post('/recipes', requirePerm('recipes:write'), ah(async (req, res) => {
@@ -104,19 +177,52 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     res.status(201).json({ id });
   }));
 
+  // Editar: nome, preço e instruções mudam já; os ingredientes mudam a partir de valid_from (hoje por omissão).
+  // Se já houver uma alteração marcada para depois dessa data, pede uma escolha: replace_future (apaga-a)
+  // ou keep_future (mantém-na: esta vale só até lá).
   r.put('/recipes/:id', requirePerm('recipes:write'), ah(async (req, res) => {
     const id = v.id(req.params.id);
-    const rec = parseBody(req.body || {});
+    const body = req.body || {};
+    const rec = parseBody(body);
+    const t = today();
+    const from = body.valid_from ? v.date(body.valid_from, 'data de início') : t;
+    if (from < t) throw new HttpError(400, 'A alteração não pode começar num dia que já passou');
     await db.tx(async (q) => {
       const upd = await q('UPDATE recipes SET name = ?, instructions = ?, sale_price = ?, weekly_portions = ? WHERE id = ?', [rec.name, rec.instructions, rec.price, rec.weekly, id]);
       if (upd.affectedRows === 0) {
         const exists = await q('SELECT id FROM recipes WHERE id = ?', [id]);
         if (!exists.length) throw notFound('Receita não encontrada');
       }
-      await writeItems(q, id, rec.items);
+      const rows = await q('SELECT recipe_id, valid_from, product_id, qty FROM recipe_items WHERE recipe_id = ?', [id]);
+      const versions = groupVersions(rows).get(id) || [];
+      const later = versions.filter((x) => x.valid_from > from).map((x) => x.valid_from);
+      if (later.length && body.replace_future !== true && body.keep_future !== true) {
+        throw new HttpError(409, `Já existe uma alteração desta receita marcada para ${later.map((d) => d.split('-').reverse().join('/')).join(', ')}.`, { code: 'RECIPE_LATER_VERSION', dates: later });
+      }
+      if (later.length && body.replace_future === true) await q('DELETE FROM recipe_items WHERE recipe_id = ? AND valid_from > ?', [id, from]);
+      const cur = versionAt(versions, from);
+      // Ingredientes iguais aos que já estão em vigor nessa data: só mudou o nome, o preço ou as instruções
+      const same = cur && cur.items.length === rec.items.length
+        && rec.items.every((it) => cur.items.some((x) => x.product_id === it.product_id && Math.abs(Number(x.qty) - it.qty) < 0.0005));
+      if (same) return;
+      let target = from;
+      if (!cur) target = BASE_DATE;
+      else if (cur.valid_from !== from) {
+        // Se a versão atual não foi usada entre o início dela e a nova data (nem no plano nem em vendas),
+        // não há histórico a preservar: reescreve-se em vez de criar outra versão.
+        const used = await q(
+          `SELECT (SELECT COUNT(*) FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id
+                    WHERE e.recipe_id = ? AND DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) >= ?
+                      AND DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) < ?)
+                + (SELECT COUNT(*) FROM dish_sales WHERE recipe_id = ? AND sale_date >= ? AND sale_date < ?) AS n`,
+          [id, cur.valid_from, from, id, cur.valid_from, from],
+        );
+        if (!Number(used[0]?.n)) target = cur.valid_from;
+      }
+      await writeItems(q, id, rec.items, target);
     });
-    await audit(req, 'editar_receita', 'recipe', id, rec.name);
-    res.json({ ok: true });
+    await audit(req, 'editar_receita', 'recipe', id, `${rec.name} (ingredientes a partir de ${from})`);
+    res.json({ ok: true, valid_from: from });
   }));
 
   r.delete('/recipes/:id', requirePerm('recipes:write'), ah(async (req, res) => {

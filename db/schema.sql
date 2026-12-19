@@ -74,11 +74,14 @@ CREATE TABLE recipes (
 ) ENGINE=InnoDB;
 
 -- qty = quantidade do produto necessária por DOSE
+-- valid_from = a partir de quando vale esta versão dos ingredientes (a 1.ª versão começa em 2000-01-01,
+-- por isso vale sempre); os dias que já passaram usam a versão que estava em vigor nesse dia.
 CREATE TABLE recipe_items (
   recipe_id  INT UNSIGNED NOT NULL,
+  valid_from DATE NOT NULL DEFAULT '2000-01-01',
   product_id INT UNSIGNED NOT NULL,
   qty        DECIMAL(10,3) NOT NULL,
-  PRIMARY KEY (recipe_id, product_id),
+  PRIMARY KEY (recipe_id, valid_from, product_id),
   CONSTRAINT chk_item_qty CHECK (qty > 0),
   CONSTRAINT fk_item_recipe  FOREIGN KEY (recipe_id)  REFERENCES recipes(id)  ON DELETE CASCADE,
   CONSTRAINT fk_item_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT

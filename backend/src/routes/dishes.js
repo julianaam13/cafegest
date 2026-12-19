@@ -3,6 +3,7 @@ import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { profitRows } from '../lib/costs.js';
+import { currentItems } from '../lib/recipeVersions.js';
 
 // Pratos vendidos por dia, lucro por prato e custos médios dos ingredientes.
 export default function dishRoutes({ db, config, audit, requirePerm }) {
@@ -47,7 +48,8 @@ export default function dishRoutes({ db, config, audit, requirePerm }) {
     const to = v.date(req.query.to || todayStr(config.timezone), 'até');
     const from = v.date(req.query.from || new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10), 'de');
     const recs = await db.query('SELECT id, name, sale_price FROM recipes ORDER BY name');
-    const items = await db.query('SELECT ri.recipe_id, ri.qty, p.unit_cost FROM recipe_items ri JOIN products p ON p.id = ri.product_id');
+    // custo com a receita em vigor no fim do período
+    const items = currentItems(await db.query('SELECT ri.recipe_id, ri.valid_from, ri.qty, p.unit_cost FROM recipe_items ri JOIN products p ON p.id = ri.product_id'), to);
     const sold = await db.query('SELECT recipe_id, SUM(qty_sold) AS n FROM dish_sales WHERE sale_date BETWEEN ? AND ? GROUP BY recipe_id', [from, to]);
     const soldBy = new Map(sold.map((x) => [x.recipe_id, Number(x.n)]));
     const list = recs.map((x) => ({ ...x, items: items.filter((i) => i.recipe_id === x.id) }));

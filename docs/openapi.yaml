@@ -185,6 +185,95 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Ainda não há preços registados }
+  /recipes/ingredient-averages:
+    get:
+      tags: [Receitas]
+      summary: Quantidade média por dose de cada produto nas receitas atuais (sugestão ao escrever uma receita)
+      responses:
+        '200': { description: 'Lista de { product_id, unit, n, avg_qty }' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /recipes/impact:
+    post:
+      tags: [Receitas]
+      summary: O que muda se a receita passar a ter estes ingredientes a partir de uma data (só o gerente)
+      description: Dias do plano afetados, diferença nas quantidades da lista de compras e custo por dose antes e depois. Não grava nada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                recipe_id: { type: integer, description: Vazio para uma receita nova }
+                items: { type: array, items: { type: object, properties: { product_id: { type: integer }, qty: { type: number, description: Quantidade por dose } } } }
+                valid_from: { type: string, format: date, description: Hoje por omissão; não pode ser no passado }
+                replace_future: { type: boolean }
+      responses:
+        '200': { description: '{ valid_from, days, changes, cost_before, cost_after }' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /recipes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [Receitas]
+      summary: Editar uma receita (só o gerente); os ingredientes mudam a partir de valid_from
+      description: >-
+        O nome, o preço e o modo de preparação mudam já. Os ingredientes passam a valer a partir de valid_from
+        (hoje por omissão); os dias anteriores continuam com a versão antiga. Se já houver uma alteração marcada
+        para mais tarde, responde 409 (code RECIPE_LATER_VERSION) até se enviar replace_future ou keep_future.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, items]
+              properties:
+                name: { type: string, maxLength: 100 }
+                items: { type: array, items: { type: object, properties: { product_id: { type: integer }, qty: { type: number } } } }
+                valid_from: { type: string, format: date }
+                replace_future: { type: boolean }
+                keep_future: { type: boolean }
+      responses:
+        '200': { description: Guardada }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Já existe uma alteração marcada para depois desta data }
+  /plans/entries:
+    post:
+      tags: [Planeamento]
+      summary: Acrescentar um prato a um ou mais dias (só o gerente)
+      description: >-
+        Não aceita dias que já passaram. Se o mesmo prato já estiver nesse dia, responde 409 (code PLAN_CONFLICT)
+        com os conflitos; repete-se o pedido com on_conflict em cada um (sum soma as doses, replace fica com as novas).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entries]
+              properties:
+                entries:
+                  type: array
+                  items:
+                    type: object
+                    required: [date, recipe_id, portions]
+                    properties:
+                      date: { type: string, format: date }
+                      recipe_id: { type: integer }
+                      portions: { type: integer, minimum: 1, maximum: 1000 }
+                      on_conflict: { type: string, enum: [sum, replace] }
+      responses:
+        '201': { description: '{ ok, added, updated }' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: O prato já está nalgum dos dias (lista em details.conflicts) }
   /api-keys:
     get:
       tags: [Administração]

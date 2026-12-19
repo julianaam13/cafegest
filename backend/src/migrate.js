@@ -21,6 +21,8 @@ const COLUMNS = [
   ['suppliers', 'kind', "ALTER TABLE suppliers ADD COLUMN kind ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda'"],
   ['products', 'shelf_days', 'ALTER TABLE products ADD COLUMN shelf_days SMALLINT UNSIGNED NULL'],
   ['products', 'last_delivery', 'ALTER TABLE products ADD COLUMN last_delivery DATE NULL'],
+  // Versões das receitas: os ingredientes valem a partir de uma data (a 1.ª versão vale sempre)
+  ['recipe_items', 'valid_from', "ALTER TABLE recipe_items ADD COLUMN valid_from DATE NOT NULL DEFAULT '2000-01-01', DROP PRIMARY KEY, ADD PRIMARY KEY (recipe_id, valid_from, product_id)"],
 ];
 
 const TABLES = [

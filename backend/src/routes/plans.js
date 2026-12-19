@@ -1,18 +1,34 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
-import { ah } from '../lib/http.js';
+import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { computeLevelRestock, computeShoppingPlan, mondayOf } from '../lib/logic.js';
+import { entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
+
+const fmtDay = (d) => d.split('-').reverse().slice(0, 2).join('/');
+
+// "Revisão" do plano de uma semana: muda sempre que as refeições mudam. Serve para não gravar por cima
+// de uma alteração feita entretanto noutro sítio (outro separador, o assistente).
+export function planRev(entries) {
+  const key = entries.map((e) => `${e.day_of_week}:${e.recipe_id}:${e.portions}`).sort().join('|');
+  return crypto.createHash('sha1').update(key).digest('hex').slice(0, 12);
+}
+
+// Refeições de um dia, para comparar (a ordem não interessa)
+const dayKey = (list, day) => list.filter((e) => Number(e.day_of_week) === day)
+  .map((e) => `${e.recipe_id}:${e.portions}`).sort().join('|');
 
 // Planeamento semanal de refeições + lista de compras gerada a partir do plano.
-export default function planRoutes({ db, audit, requirePerm }) {
+// Os dias que já passaram não se alteram.
+export default function planRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
+  const today = () => todayStr(config?.timezone);
 
   const weekParam = (raw) => mondayOf(v.date(raw, 'semana'));
 
-  r.get('/plans/:week', requirePerm('plan:read'), ah(async (req, res) => {
-    const week = weekParam(req.params.week);
-    const entries = await db.query(
+  async function weekEntries(q, week) {
+    return q(
       `SELECT e.id, e.day_of_week, e.recipe_id, r.name AS recipe_name, e.portions
          FROM meal_plans p
          JOIN meal_plan_entries e ON e.plan_id = p.id
@@ -20,7 +36,12 @@ export default function planRoutes({ db, audit, requirePerm }) {
         WHERE p.week_start = ? ORDER BY e.day_of_week, e.id`,
       [week],
     );
-    res.json({ week_start: week, entries });
+  }
+
+  r.get('/plans/:week', requirePerm('plan:read'), ah(async (req, res) => {
+    const week = weekParam(req.params.week);
+    const entries = await weekEntries((sql, p) => db.query(sql, p), week);
+    res.json({ week_start: week, today: today(), rev: planRev(entries), entries });
   }));
 
   // Substitui todas as refeições da semana
@@ -35,7 +56,18 @@ export default function planRoutes({ db, audit, requirePerm }) {
       portions: v.integer(e?.portions, `refeição ${i + 1}: doses`, { min: 1, max: 1000 }),
     }));
 
+    const t = today();
     await db.tx(async (q) => {
+      const current = await weekEntries(q, week);
+      if (req.body?.rev && req.body.rev !== planRev(current)) {
+        throw new HttpError(409, 'O plano desta semana foi alterado entretanto. Recarregue para ver a versão atual.', { code: 'PLAN_CHANGED' });
+      }
+      for (let day = 1; day <= 7; day += 1) {
+        const date = entryDate(week, day);
+        if (date < t && dayKey(entries, day) !== dayKey(current, day)) {
+          throw new HttpError(400, `Não é possível alterar dias que já passaram (${fmtDay(date)}).`);
+        }
+      }
       await q('INSERT INTO meal_plans (week_start) VALUES (?) ON DUPLICATE KEY UPDATE week_start = week_start', [week]);
       const plan = await q('SELECT id FROM meal_plans WHERE week_start = ?', [week]);
       const planId = plan[0].id;
@@ -49,16 +81,100 @@ export default function planRoutes({ db, audit, requirePerm }) {
     res.json({ ok: true, week_start: week });
   }));
 
+  // Acrescenta um prato a um ou mais dias (de semanas diferentes, se for preciso).
+  // Se o mesmo prato já estiver nesse dia, responde 409 com os conflitos; o pedido repete-se
+  // com on_conflict em cada um: 'sum' (soma as doses) ou 'replace' (fica com as doses novas).
+  r.post('/plans/entries', requirePerm('plan:write'), ah(async (req, res) => {
+    const raw = req.body?.entries;
+    if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'Indique pelo menos um dia');
+    if (raw.length > 60) throw new HttpError(400, 'Demasiados dias de uma só vez (máximo 60)');
+    const t = today();
+    const list = raw.map((e, i) => {
+      const date = v.date(e?.date, `dia ${i + 1}`);
+      if (date < t) throw new HttpError(400, `Não é possível acrescentar pratos a dias que já passaram (${fmtDay(date)}).`);
+      const onConflict = e?.on_conflict === undefined || e?.on_conflict === null ? null : v.oneOf(e.on_conflict, ['sum', 'replace'], `dia ${i + 1}: o que fazer`);
+      return {
+        date,
+        week: mondayOf(date),
+        day_of_week: ((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1,
+        recipe_id: v.id(e?.recipe_id, `dia ${i + 1}: receita`),
+        portions: v.integer(e?.portions, `dia ${i + 1}: doses`, { min: 1, max: 1000 }),
+        on_conflict: onConflict,
+      };
+    });
+    const seen = new Set();
+    for (const e of list) {
+      const k = `${e.date}:${e.recipe_id}`;
+      if (seen.has(k)) throw new HttpError(400, `O mesmo prato aparece duas vezes no dia ${fmtDay(e.date)}.`);
+      seen.add(k);
+    }
+    const result = await db.tx(async (q) => {
+      const ids = [...new Set(list.map((e) => e.recipe_id))];
+      const recs = await q(`SELECT id, name FROM recipes WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+      const names = new Map(recs.map((x) => [x.id, x.name]));
+      for (const id of ids) if (!names.has(id)) throw new HttpError(404, 'Receita não encontrada');
+      const conflicts = [];
+      const found = [];
+      for (const e of list) {
+        const same = await q(
+          `SELECT e.id, e.portions FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id
+            WHERE p.week_start = ? AND e.day_of_week = ? AND e.recipe_id = ? ORDER BY e.id`,
+          [e.week, e.day_of_week, e.recipe_id],
+        );
+        found.push(same);
+        if (same.length && !e.on_conflict) {
+          conflicts.push({ date: e.date, recipe_id: e.recipe_id, recipe_name: names.get(e.recipe_id),
+            existing_portions: same.reduce((n, x) => n + Number(x.portions), 0), new_portions: e.portions });
+        }
+      }
+      if (conflicts.length) {
+        throw new HttpError(409, 'Este prato já está planeado em algum dos dias escolhidos.', { code: 'PLAN_CONFLICT', conflicts });
+      }
+      let added = 0; let updated = 0;
+      for (const [i, e] of list.entries()) {
+        const same = found[i];
+        if (same.length) {
+          const total = e.on_conflict === 'sum' ? same.reduce((n, x) => n + Number(x.portions), 0) + e.portions : e.portions;
+          await q('UPDATE meal_plan_entries SET portions = ? WHERE id = ?', [Math.min(total, 1000), same[0].id]);
+          for (const extra of same.slice(1)) await q('DELETE FROM meal_plan_entries WHERE id = ?', [extra.id]);
+          updated += 1;
+          continue;
+        }
+        await q('INSERT INTO meal_plans (week_start) VALUES (?) ON DUPLICATE KEY UPDATE week_start = week_start', [e.week]);
+        const plan = await q('SELECT id FROM meal_plans WHERE week_start = ?', [e.week]);
+        await q('INSERT INTO meal_plan_entries (plan_id, day_of_week, recipe_id, portions) VALUES (?, ?, ?, ?)',
+          [plan[0].id, e.day_of_week, e.recipe_id, e.portions]);
+        added += 1;
+      }
+      return { added, updated };
+    });
+    await audit(req, 'acrescentar_ao_plano', 'meal_plan', list[0].week, list.map((e) => `${e.date} x${e.portions}`).join(', '));
+    res.status(201).json({ ok: true, ...result });
+  }));
+
   // Compara o necessário para o plano com o stock e devolve o que falta comprar.
   r.get('/shopping-list', requirePerm('shopping:read'), ah(async (req, res) => {
     const week = weekParam(req.query.week);
-    const entries = await db.query(
-      `SELECT e.recipe_id, e.portions
+    const rawEntries = await db.query(
+      `SELECT e.recipe_id, e.portions, e.day_of_week
          FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id
         WHERE p.week_start = ?`,
       [week],
     );
-    const recipeItems = await db.query('SELECT recipe_id, product_id, qty FROM recipe_items');
+    // Cada dia usa a versão da receita em vigor nesse dia
+    const versions = groupVersions(await db.query('SELECT recipe_id, valid_from, product_id, qty FROM recipe_items'));
+    const entries = [];
+    const recipeItems = [];
+    const usedKeys = new Set();
+    for (const e of rawEntries) {
+      const ver = versionAt(versions.get(e.recipe_id), entryDate(week, e.day_of_week || 1));
+      const key = `${e.recipe_id}@${ver?.valid_from || '-'}`;
+      entries.push({ recipe_id: key, portions: e.portions });
+      if (ver && !usedKeys.has(key)) {
+        usedKeys.add(key);
+        for (const it of ver.items) recipeItems.push({ recipe_id: key, product_id: it.product_id, qty: it.qty });
+      }
+    }
     const products = await db.query(
       `SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind,
               p.track_mode, p.stock_level, p.order_qty
