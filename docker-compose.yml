@@ -49,9 +49,6 @@ services:
       SEED_DEMO: ${SEED_DEMO:-true}
       GERENTE_PASSWORD: ${GERENTE_PASSWORD:-gerente123}
       STOCK_PASSWORD: ${STOCK_PASSWORD:-stock123}
-      # Assistente de receitas com IA (opcional). Vazio = usa só a base local de receitas.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
       LOG_DIR: /app/logs
     volumes:
       - app_logs:/app/logs

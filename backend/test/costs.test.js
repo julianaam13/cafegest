@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { weightedAvgCost, recipeCost, profitRows, weeklyPortions, weeklyNeeds, cookNeeds, parseCookText } from '../src/lib/costs.js';
-import { localSuggestion, mapToProducts } from '../src/lib/assistant.js';
+import { weightedAvgCost, recipeCost, profitRows, weeklyPortions, weeklyNeeds } from '../src/lib/costs.js';
 
 test('custo médio: média ponderada pelas quantidades', () => {
   assert.equal(weightedAvgCost(null, 0, 10, 2), 2);          // primeiro preço
@@ -51,28 +50,10 @@ test('necessidade semanal: soma por produto e compara com o stock', () => {
   assert.equal(out.totals[0].week_cost, 80);
 });
 
-test('"vou fazer X": interpreta o texto e calcula o que falta', () => {
-  assert.deepEqual(parseCookText('vou fazer carne alentejana para 12 pessoas'), { name: 'carne alentejana', portions: 12 });
-  assert.deepEqual(parseCookText('Bacalhau com natas'), { name: 'Bacalhau com natas', portions: 1 });
-  assert.deepEqual(parseCookText('Hoje vamos cozinhar feijoada 30 doses').portions, 30);
-
-  const sug = localSuggestion('carne alentejana');
-  assert.ok(sug, 'a base local conhece a carne à alentejana');
-  const products = [{ id: 1, name: 'Carne de porco', unit: 'kg', track_mode: 'quantidade' }, { id: 2, name: 'Batata', unit: 'kg', track_mode: 'quantidade' }];
-  const { ingredients } = mapToProducts(sug, products);
-  const items = cookNeeds(ingredients, 10, new Map([[1, 0.5], [2, 5]]));
-  const porco = items.find((i) => i.product_id === 1);
-  assert.equal(porco.need, 1.5);        // 0,150 kg x 10
-  assert.equal(porco.missing, 1);       // há 0,5
-  assert.equal(porco.status, 'falta');
-  assert.equal(items.find((i) => i.product_id === 2).status, 'ok'); // 2 kg precisos, há 5
-  assert.equal(items.find((i) => i.name === 'Amêijoas').status, 'sem_produto');
-});
-
 // ---------- API ----------
 import { startApp, tokenFor } from './helpers.js';
 
-test('API: lucro e custos só para o gerente; assistente compara com o stock', async () => {
+test('API: lucro e custos só para o gerente', async () => {
   const app = await startApp({ handler: (sql) => {
     if (/FROM recipes ORDER BY name/.test(sql) && /sale_price/.test(sql) && !/dish_sales/.test(sql)) return [{ id: 1, name: 'Arroz de frango', sale_price: '8.50' }];
     if (/FROM recipe_items ri JOIN products p ON p.id = ri.product_id$/.test(sql.trim())) return [{ recipe_id: 1, qty: '0.25', unit_cost: '5.2' }];
@@ -88,12 +69,5 @@ test('API: lucro e custos só para o gerente; assistente compara com o stock', a
   const p = await app.call('GET', '/stats/profit', { token: ger });
   assert.equal(p.status, 200);
   assert.equal(p.data.rows[0].profit, 72); // 85 - 10 x 1,30
-  const c = await app.call('POST', '/assistant/cook', { token: fun, body: { text: 'vou fazer carne alentejana para 10 pessoas' } });
-  assert.equal(c.status, 200);
-  assert.equal(c.data.portions, 10);
-  const porco = c.data.items.find((i) => i.product_id === 1);
-  assert.equal(porco.status, 'falta');
-  assert.equal(porco.missing, 1);
-  assert.equal((await app.call('POST', '/assistant/cook', { token: fun, body: { text: '   ' } })).status, 400);
   await app.close();
 });

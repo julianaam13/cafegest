@@ -80,27 +80,3 @@ export function weeklyNeeds(recipes, stockById) {
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt'));
   return { recipes: out, totals };
 }
-
-// "Vou fazer X para N pessoas": o que é preciso, o que há e o que falta comprar.
-export function cookNeeds(items, portions, stockById) {
-  return items.map((it) => {
-    const need = r3(Number(it.qty) * portions);
-    if (!it.product_id) return { ...it, need, stock: null, missing: need, status: 'sem_produto' };
-    if (it.unit_mismatch) return { ...it, need, stock: Number(stockById.get(it.product_id) ?? 0), missing: null, status: 'rever_unidade' };
-    const stock = Number(stockById.get(it.product_id) ?? 0);
-    const missing = r3(Math.max(0, need - stock));
-    return { ...it, need, stock, missing, status: missing > 0 ? 'falta' : 'ok' };
-  });
-}
-
-// Extrai o prato e o número de doses de uma frase: "vou fazer carne alentejana para 12 pessoas".
-export function parseCookText(text) {
-  let t = String(text || '').trim().replace(/\s+/g, ' ');
-  let portions = 1;
-  const m = /\b(?:para|x|de)?\s*(\d{1,3})\s*(?:pessoas?|doses?|pratos?|por[cç][oõ]es|por[cç]ao|comensais|clientes)\b/i.exec(t);
-  if (m) { portions = Math.min(500, Math.max(1, Number(m[1]))); t = t.replace(m[0], ' '); }
-  const name = t.replace(/^\s*(?:hoje\s+)?(?:vou|vamos|quero|preciso de|preciso)\s+(?:fazer|cozinhar|preparar|confecionar)\s+/i, '')
-    .replace(/^\s*(?:fazer|cozinhar|preparar)\s+/i, '')
-    .replace(/\s+(?:para|pra)\s*$/i, '').replace(/\s+/g, ' ').trim();
-  return { name, portions };
-}

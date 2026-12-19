@@ -9,10 +9,8 @@ test('config: allowPublicKeyRetrieval é true por omissão e pode ser desligado'
   assert.equal(loadConfig({ DB_ALLOW_PUBLIC_KEY_RETRIEVAL: 'true' }).db.allowPublicKeyRetrieval, true);
 });
 
-test('config: só há duas contas (gerente e stock) e a IA é opcional', () => {
+test('config: só há duas contas (gerente e stock)', () => {
   const c = loadConfig({});
   assert.deepEqual(Object.keys(c.passwords).sort(), ['gerente', 'stock']);
-  assert.equal(c.ai.apiKey, '');
-  assert.equal(loadConfig({ ANTHROPIC_API_KEY: 'k' }).ai.apiKey, 'k');
   assert.equal(loadConfig({ FUNCIONARIO_PASSWORD: 'antiga-1234' }).passwords.stock, 'antiga-1234', 'compatível com o .env antigo');
 });

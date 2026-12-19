@@ -12,7 +12,7 @@ const db = createDb(config.db);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 for (const w of config.warnings) logger.warn('config_warning', { warning: w });
-logger.info('starting', { port: config.port, seedDemo: config.seedDemo, ai: !!config.ai.apiKey });
+logger.info('starting', { port: config.port, seedDemo: config.seedDemo });
 
 // 1) Aceitar ligações já, mesmo sem base de dados: /api/live responde 200 (healthcheck do Docker)
 //    e os restantes pedidos dão 503 com aviso claro até a BD estar disponível.

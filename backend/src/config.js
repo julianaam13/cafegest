@@ -28,11 +28,6 @@ export function loadConfig(env = process.env) {
       gerente: env.GERENTE_PASSWORD || 'gerente123',
       stock: env.STOCK_PASSWORD || env.FUNCIONARIO_PASSWORD || 'stock123',
     },
-    // Assistente de receitas com IA (opcional). Sem chave, o assistente usa só a base local de receitas.
-    ai: {
-      apiKey: env.ANTHROPIC_API_KEY || '',
-      model: env.ANTHROPIC_MODEL || 'claude-haiku-5-5',
-    },
     logDir: env.LOG_DIR || './logs',
     maxFailedLogins: num(env.MAX_FAILED_LOGINS, 5),
     lockMinutes: num(env.LOCK_MINUTES, 1), // bloqueio curto: o suficiente para travar tentativas em massa

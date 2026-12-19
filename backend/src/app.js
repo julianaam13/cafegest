@@ -16,7 +16,6 @@ import planRoutes from './routes/plans.js';
 import orderRoutes from './routes/orders.js';
 import salesRoutes from './routes/sales.js';
 import seasonalRoutes from './routes/seasonal.js';
-import assistantRoutes from './routes/assistant.js';
 import dishRoutes from './routes/dishes.js';
 import apiKeyRoutes from './routes/apikeys.js';
 import purchaseRoutes from './routes/purchases.js';
@@ -87,7 +86,6 @@ export function createApp({ db, config, logger }) {
   api.use(salesRoutes(ctx));
   api.use(dishRoutes(ctx));
   api.use(seasonalRoutes(ctx));
-  api.use(assistantRoutes(ctx));
 
   api.use(ah(async () => { throw new HttpError(404, 'Rota não encontrada'); }));
 

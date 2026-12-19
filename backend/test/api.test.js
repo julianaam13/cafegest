@@ -234,19 +234,6 @@ test('vendas: o "recebido" é opcional e validado', async () => {
   assert.equal(bad.status, 400);
 });
 
-// ---------- Assistente ----------
-test('assistente: sugere ingredientes da base local e só o gerente o usa', async () => {
-  assert.equal((await app.call('POST', '/assistant/recipe', { token: fun(), body: { name: 'Bitoque' } })).status, 403);
-  const r = await app.call('POST', '/assistant/recipe', { token: ger(), body: { name: 'Bacalhau com natas' } });
-  assert.equal(r.status, 200);
-  assert.equal(r.data.source, 'local');
-  assert.ok(r.data.ingredients.length >= 4);
-  const none = await app.call('POST', '/assistant/recipe', { token: ger(), body: { name: 'Prato inventado qualquer' } });
-  assert.equal(none.data.source, 'nenhuma');
-  assert.equal((await app.call('POST', '/assistant/recipe', { token: ger(), body: {} })).status, 400);
-  assert.equal((await app.call('GET', '/assistant/status', { token: fun() })).data.ai, false);
-});
-
 // ---------- Contas de demonstração e fim do 2FA ----------
 import { seedAll } from '../src/seed.js';
 
