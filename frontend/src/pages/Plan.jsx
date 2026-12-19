@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
@@ -7,6 +7,9 @@ import {
 } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
+import {
+  ChangeWhen, ConflictChoices, DayPicker, IngredientRows, addToPlan, buildItems, dayLong, dayShort, daysError, okQty, rowFromPerDose, sameItems,
+} from '../lib/recipeTools.jsx';
 
 const REASONS = {
   falta_plano: ['red', 'Não chega para o plano'],
@@ -16,7 +19,8 @@ const REASONS = {
 
 export default function Plan() {
   const { can } = useAuth();
-  const [tab, setTab] = useState('semana');
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(['semana', 'compras', 'receitas'].includes(params.get('tab')) ? params.get('tab') : 'semana');
   const [week, setWeek] = useState(mondayOf(todayLocal()));
 
   return (
@@ -36,12 +40,14 @@ export default function Plan() {
       )}
       {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} />}
       {tab === 'compras' && <Shopping week={week} canOrder={can('orders:create')} />}
-      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} />}
+      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} />}
     </>
   );
 }
 
 // ---------- Plano da semana ----------
+// Os dias que já passaram ficam só para ver. Antes de gravar, o servidor confirma que o plano
+// não foi alterado entretanto noutro sítio (outro separador, o assistente).
 function WeekPlan({ week, canEdit }) {
   const plan = useLoad(() => get(`/plans/${week}`), [week]);
   const recipes = useLoad(() => get('/recipes'));
@@ -49,9 +55,17 @@ function WeekPlan({ week, canEdit }) {
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
+  const [dup, setDup] = useState(null); // { idx, other }: prato repetido no mesmo dia
+  const [copy, setCopy] = useState(null); // { prev, step, conflicts, choices }
+  const [stale, setStale] = useState(false);
+  const today = plan.data?.today || todayLocal();
+  const dateOf = (day) => addDays(week, day - 1);
+  const isPast = (day) => dateOf(day) < today;
+  const pick = (e) => ({ day_of_week: e.day_of_week, recipe_id: e.recipe_id, portions: e.portions });
+  const nameOf = (id) => recipes.data?.find((r) => r.id === id)?.name || '';
 
   useEffect(() => {
-    if (plan.data) { setEntries(plan.data.entries.map((e) => ({ day_of_week: e.day_of_week, recipe_id: e.recipe_id, portions: e.portions }))); setDirty(false); }
+    if (plan.data) { setEntries(plan.data.entries.map(pick)); setDirty(false); setDup(null); setStale(false); }
   }, [plan.data]);
 
   const edit = (next) => { setEntries(next); setDirty(true); setMsg(''); };
@@ -64,59 +78,142 @@ function WeekPlan({ week, canEdit }) {
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
+  // Ao voltar a esta janela sem alterações por guardar, mostra o plano atual
+  useEffect(() => {
+    if (dirty) return undefined;
+    const h = () => plan.reload();
+    window.addEventListener('focus', h);
+    return () => window.removeEventListener('focus', h);
+  }, [dirty, plan]);
+
   function discard() {
-    setEntries((plan.data?.entries || []).map((e) => ({ day_of_week: e.day_of_week, recipe_id: e.recipe_id, portions: e.portions })));
-    setDirty(false);
+    setEntries((plan.data?.entries || []).map(pick));
+    setDirty(false); setDup(null);
     setKind('info'); setMsg('Alterações descartadas.');
   }
 
   async function save() {
+    if (dup) { setKind('error'); setMsg('Há um prato repetido no mesmo dia: escolha o que fazer antes de guardar.'); return; }
+    if (entries.some((e) => !e.recipe_id)) { setKind('error'); setMsg('Escolha o prato em todas as refeições (ou remova as que ficaram vazias).'); return; }
     try {
-      await put(`/plans/${week}`, { entries });
+      await put(`/plans/${week}`, { entries, rev: plan.data?.rev });
       setKind('success'); setMsg('Plano guardado.'); setDirty(false); plan.reload();
-    } catch (e) { setKind('error'); setMsg(e.message); }
+    } catch (e) {
+      if (e.details?.code === 'PLAN_CHANGED') setStale(true);
+      setKind('error'); setMsg(e.message);
+    }
   }
 
+  // Escolher o prato de uma refeição: se o dia já o tem, pergunta o que fazer
+  function chooseRecipe(idx, rid) {
+    const e = entries[idx];
+    const other = rid ? entries.findIndex((x, j) => j !== idx && x.day_of_week === e.day_of_week && x.recipe_id === rid) : -1;
+    edit(entries.map((x, j) => (j === idx ? { ...x, recipe_id: rid } : x)));
+    setDup(other >= 0 ? { idx, other } : null);
+  }
+  function resolveDup(action) {
+    const { idx, other } = dup;
+    const add = Number(entries[idx].portions) || 0;
+    if (action === 'sum') edit(entries.map((x, j) => (j === other ? { ...x, portions: Math.min(1000, Number(x.portions) + add) } : x)).filter((_, j) => j !== idx));
+    if (action === 'replace') edit(entries.filter((_, j) => j !== other));
+    if (action === 'other') edit(entries.map((x, j) => (j === idx ? { ...x, recipe_id: '' } : x)));
+    if (action === 'cancel') edit(entries.filter((_, j) => j !== idx));
+    setDup(null);
+  }
+
+  // Copiar da semana anterior: se já houver pratos, pergunta se os mantém ou se substitui tudo
   async function copyPrevious() {
     try {
       const prev = await get(`/plans/${addDays(week, -7)}`);
       if (!prev.entries.length) { setKind('error'); setMsg('A semana anterior não tem plano.'); return; }
-      edit(prev.entries.map((e) => ({ day_of_week: e.day_of_week, recipe_id: e.recipe_id, portions: e.portions })));
-      setKind('info'); setMsg('Plano da semana anterior copiado. Guarde para confirmar ou descarte.');
+      const prevE = prev.entries.filter((e) => !isPast(e.day_of_week)).map(pick);
+      if (!prevE.length) { setKind('info'); setMsg('Os dias a copiar já passaram nesta semana.'); return; }
+      const mine = entries.filter((e) => !isPast(e.day_of_week) && e.recipe_id);
+      if (!mine.length) { applyCopy('replace', prevE); return; }
+      setCopy({ prev: prevE, step: 'ask' });
     } catch (e) { setKind('error'); setMsg(e.message); }
+  }
+  const copyConflicts = (prevE) => prevE.map((p) => {
+    const m = entries.find((x) => !isPast(x.day_of_week) && x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
+    return m ? { key: `${p.day_of_week}:${p.recipe_id}`, day: p.day_of_week, recipe_id: p.recipe_id, mine: Number(m.portions), prev: Number(p.portions) } : null;
+  }).filter(Boolean);
+  function keepMine() {
+    const conflicts = copyConflicts(copy.prev);
+    if (!conflicts.length) { applyCopy('keep', copy.prev); return; }
+    setCopy({ ...copy, step: 'conflicts', conflicts, choices: Object.fromEntries(conflicts.map((c) => [c.key, 'mine'])) });
+  }
+  function applyCopy(mode, prevE, choices = {}) {
+    const past = entries.filter((e) => isPast(e.day_of_week));
+    let next;
+    if (mode === 'replace') next = [...past, ...prevE];
+    else {
+      next = entries.filter((e) => !isPast(e.day_of_week) && e.recipe_id).map((e) => ({ ...e }));
+      for (const p of prevE) {
+        const i = next.findIndex((x) => x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
+        if (i < 0) { next.push(p); continue; }
+        const c = choices[`${p.day_of_week}:${p.recipe_id}`];
+        if (c === 'prev') next[i].portions = p.portions;
+        if (c === 'sum') next[i].portions = Math.min(1000, Number(next[i].portions) + Number(p.portions));
+      }
+      next = [...past, ...next];
+    }
+    edit(next); setCopy(null); setDup(null);
+    setKind('info');
+    setMsg(`Plano da semana anterior copiado${mode === 'keep' ? ' (os pratos que já estavam ficaram)' : ''}.${past.length || prevE.length < 7 ? ' Os dias que já passaram não mudam.' : ''} Guarde para confirmar ou descarte.`);
   }
 
   return (
     <>
       <Alert kind={kind}>{msg}</Alert>
+      {stale && (
+        <div className="actions">
+          <button className="btn" onClick={() => plan.reload()}>Recarregar o plano (perde as alterações por guardar)</button>
+        </div>
+      )}
       <Loading state={plan} />
       {plan.data && recipes.data && (
         <div className="week-grid">
           {WEEKDAYS.map((name, i) => {
             const day = i + 1;
+            const past = isPast(day);
+            const editable = canEdit && !past;
             return (
-              <section className="card day" key={day}>
-                <h3>{name}</h3>
+              <section className={`card day${past ? ' past' : ''}`} key={day}>
+                <h3>{name} <span className="muted small-text">{fmtDate(dateOf(day)).slice(0, 5)}</span>{past && <Badge>Já passou</Badge>}</h3>
                 {entries.map((e, idx) => e.day_of_week !== day ? null : (
-                  <div className="entry" key={idx}>
-                    {canEdit ? (
-                      <>
-                        <select value={e.recipe_id} onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, recipe_id: Number(ev.target.value) } : x))}>
-                          {recipes.data.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                        </select>
-                        <input type="number" min="1" value={e.portions} aria-label="Doses"
-                          onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: Number(ev.target.value) } : x))} />
-                        <button className="icon" aria-label="Remover" onClick={() => edit(entries.filter((_, j) => j !== idx))}>✕</button>
-                      </>
-                    ) : (
-                      <span>{recipes.data.find((r) => r.id === e.recipe_id)?.name} <Badge>{e.portions} doses</Badge></span>
+                  <div key={idx}>
+                    <div className="entry">
+                      {editable ? (
+                        <>
+                          <select value={e.recipe_id || ''} aria-label={`Prato de ${name}`} onChange={(ev) => chooseRecipe(idx, ev.target.value ? Number(ev.target.value) : '')}>
+                            <option value="">— escolher prato —</option>
+                            {recipes.data.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                          </select>
+                          <input type="number" min="1" value={e.portions} aria-label="Doses"
+                            onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: Number(ev.target.value) } : x))} />
+                          <button className="icon" aria-label="Remover" onClick={() => { edit(entries.filter((_, j) => j !== idx)); setDup(null); }}>✕</button>
+                        </>
+                      ) : (
+                        <span>{nameOf(e.recipe_id)} <Badge>{e.portions} doses</Badge></span>
+                      )}
+                    </div>
+                    {dup?.idx === idx && (
+                      <div className="dup-warn" role="alert">
+                        <div>{name} já tem <strong>{nameOf(entries[dup.other].recipe_id)} — {entries[dup.other].portions} doses</strong>.</div>
+                        <div className="actions">
+                          <button className="btn small" onClick={() => resolveDup('sum')}>Somar (fica {Number(entries[dup.other].portions) + Number(e.portions || 0)})</button>
+                          <button className="btn small" onClick={() => resolveDup('replace')}>Substituir (fica {e.portions})</button>
+                          <button className="btn small" onClick={() => resolveDup('other')}>Escolher outro prato</button>
+                          <button className="btn small" onClick={() => resolveDup('cancel')}>Cancelar</button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ))}
-                {canEdit && recipes.data.length > 0 && (
-                  <button className="btn small" onClick={() => edit([...entries, { day_of_week: day, recipe_id: recipes.data[0].id, portions: 10 }])}>+ Refeição</button>
+                {editable && recipes.data.length > 0 && (
+                  <button className="btn small" onClick={() => edit([...entries, { day_of_week: day, recipe_id: '', portions: 10 }])}>+ Refeição</button>
                 )}
-                {!canEdit && !entries.some((e) => e.day_of_week === day) && <p className="muted">—</p>}
+                {!editable && !entries.some((e) => e.day_of_week === day) && <p className="muted">—</p>}
               </section>
             );
           })}
@@ -128,6 +225,41 @@ function WeekPlan({ week, canEdit }) {
           <button className="btn" disabled={!dirty} onClick={discard}>Descartar alterações</button>
           <button className="btn primary" disabled={!dirty} onClick={save}>Guardar plano</button>
         </div>
+      )}
+      {copy?.step === 'ask' && (
+        <Modal title="Copiar da semana anterior" onClose={() => setCopy(null)}>
+          <p>Esta semana já tem pratos planeados:</p>
+          <ul className="list">
+            {entries.filter((e) => !isPast(e.day_of_week) && e.recipe_id).map((e, k) => (
+              <li key={k}><span>{dayShort(dateOf(e.day_of_week))} — {nameOf(e.recipe_id)}</span><span className="muted">{e.portions} doses</span></li>
+            ))}
+          </ul>
+          <p>A semana anterior tem {copy.prev.length} prato(s) para os dias que faltam.</p>
+          <div className="modal-foot">
+            <button className="btn" onClick={() => setCopy(null)}>Cancelar</button>
+            <button className="btn" onClick={() => applyCopy('replace', copy.prev)}>Substituir tudo</button>
+            <button className="btn primary" onClick={keepMine}>Copiar e manter os que já estão</button>
+          </div>
+        </Modal>
+      )}
+      {copy?.step === 'conflicts' && (
+        <Modal title="Pratos repetidos" onClose={() => setCopy(null)}>
+          <p>Estes pratos já estão no mesmo dia. Com quantas doses ficam?</p>
+          {copy.conflicts.map((c) => (
+            <fieldset key={c.key} className="conflict">
+              <legend>{dayLong(dateOf(c.day))} — {nameOf(c.recipe_id)}</legend>
+              <div className="seg">
+                {[['mine', `Ficar com as ${c.mine} que já estão`], ['prev', `Ficar com as ${c.prev} da semana anterior`], ['sum', `Somar (fica ${c.mine + c.prev})`]].map(([k, l]) => (
+                  <label key={k}><input type="radio" name={`cc-${c.key}`} checked={copy.choices[c.key] === k} onChange={() => setCopy({ ...copy, choices: { ...copy.choices, [c.key]: k } })} /> {l}</label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <div className="modal-foot">
+            <button className="btn" onClick={() => setCopy(null)}>Cancelar</button>
+            <button className="btn primary" onClick={() => applyCopy('keep', copy.prev, copy.choices)}>Copiar</button>
+          </div>
+        </Modal>
       )}
     </>
   );
@@ -281,7 +413,7 @@ function Shopping({ week, canOrder }) {
 }
 
 // ---------- Receitas ----------
-function Recipes({ canEdit }) {
+function Recipes({ canEdit, openId }) {
   const { can } = useAuth();
   const showMoney = can('stats:read');
   const list = useLoad(() => get('/recipes'));
@@ -293,6 +425,9 @@ function Recipes({ canEdit }) {
     if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: '', weekly_portions: '' });
     try { setEditing(await get(`/recipes/${r.id}`)); } catch (e) { setMsg(e.message); }
   }
+  // Vindo do assistente ("Ver na página de receitas"): abre logo essa receita
+  useEffect(() => { if (openId) open({ id: openId }); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function remove(r) {
     if (!window.confirm(`Apagar a receita "${r.name}"? Também sai dos planos semanais.`)) return;
     try { await del(`/recipes/${r.id}`); setMsg('Receita apagada.'); list.reload(); } catch (e) { setMsg(e.message); }
@@ -377,30 +512,106 @@ function WeeklyNeeds({ state, showMoney }) {
   );
 }
 
+// Formulário de receita: quantidades escritas para N doses (a app guarda por dose), sugestão
+// de quantidade por ingrediente, dias para servir (opcional) e, ao editar, a partir de quando mudam.
 function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   const { can } = useAuth();
+  const prods = useLoad(() => get('/products'));
+  const avgs = useLoad(() => (canEdit ? get('/recipes/ingredient-averages') : Promise.resolve([])));
+  const [products, setProducts] = useState(null);
+  useEffect(() => { if (prods.data) setProducts(prods.data); }, [prods.data]);
   const [price, setPrice] = useState(recipe.sale_price ?? '');
   const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
-  const products = useLoad(() => get('/products'));
   const [name, setName] = useState(recipe.name);
   const [instructions, setInstructions] = useState(recipe.instructions || '');
-  const [items, setItems] = useState(recipe.items.map((i) => ({ product_id: i.product_id, qty: i.qty })));
+  const [doses, setDoses] = useState('1');
+  const [rows, setRows] = useState(() => (recipe.items.length
+    ? recipe.items.map((i) => rowFromPerDose(i.product_id, i.qty, i.unit, 1))
+    : [{ product_id: '', qty: '', unit: '' }]));
+  const [days, setDays] = useState([]);
   const [error, setError] = useState('');
+  const [step, setStep] = useState('form'); // form | when | conflicts
+  const [pending, setPending] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(null); // { id, text } depois de gravar a receita
+
+  // Ao editar, mudar o nº de doses mostra as quantidades para esse nº (a receita não muda)
+  function changeDoses(v) {
+    if (recipe.id && products && okQty(v) && okQty(doses)) {
+      const b = buildItems(rows, products, doses);
+      if (b.items) {
+        const unitOf = (id) => products.find((p) => p.id === id)?.unit;
+        setRows(b.items.map((it) => rowFromPerDose(it.product_id, it.qty, unitOf(it.product_id), Math.round(toNum(v)))));
+      }
+    }
+    setDoses(v);
+  }
+
+  async function afterSave(id, text) {
+    if (!days.length) { onSaved(text); return; }
+    setSaved({ id, text });
+    await addDays2(id, text, {});
+  }
+  async function addDays2(id, text, choices) {
+    try {
+      const r = await addToPlan(id, days, choices);
+      if (r.conflicts) { setPending({ conflicts: r.conflicts }); setStep('conflicts'); setBusy(false); return; }
+      const n = days.filter((d) => choices[d.date] !== 'skip').length;
+      onSaved(n ? `${text} Acrescentada ao plano em ${n} dia(s).` : `${text} Não foi acrescentada ao plano.`);
+    } catch (e) { onSaved(`${text} Não foi possível acrescentar ao plano: ${e.message}`); }
+  }
 
   async function submit(e) {
     e.preventDefault();
     setError('');
+    const b = buildItems(rows, products || [], doses);
+    if (b.error) { setError(b.error); return; }
+    const de = daysError(days);
+    if (de) { setError(de); return; }
+    const body = { name, instructions: instructions || null, items: b.items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst };
+    setBusy(true);
     try {
-      const body = { name, instructions: instructions || null, items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst };
-      if (recipe.id) await put(`/recipes/${recipe.id}`, body); else await post('/recipes', body);
-      onSaved('Receita guardada.');
-    } catch (err) { setError(err.message); }
+      if (recipe.id) {
+        if (!sameItems(b.items, recipe.items)) { setPending({ body }); setStep('when'); setBusy(false); return; }
+        await put(`/recipes/${recipe.id}`, body);
+        await afterSave(recipe.id, 'Receita guardada.');
+      } else {
+        const r = await post('/recipes', body);
+        await afterSave(r.id, 'Receita criada.');
+      }
+    } catch (err) { setError(err.message); setBusy(false); }
   }
 
-  const unitOf = (id) => products.data?.find((p) => p.id === Number(id))?.unit || '';
+  async function confirmChange(opts) {
+    setBusy(true); setError('');
+    try {
+      await put(`/recipes/${recipe.id}`, { ...pending.body, ...opts });
+      await afterSave(recipe.id, `Receita guardada. Os ingredientes novos valem a partir de ${fmtDate(opts.valid_from)}.`);
+    } catch (err) { setError(err.message); setBusy(false); }
+  }
+
+  const title = recipe.id ? (canEdit ? `Editar receita: ${recipe.name}` : recipe.name) : 'Nova receita';
+  if (step === 'when') {
+    return (
+      <Modal title={title} onClose={onClose} wide>
+        <Alert>{error}</Alert>
+        <ChangeWhen recipe={recipe} items={pending.body.items} busy={busy} onConfirm={confirmChange} onBack={() => setStep('form')} />
+      </Modal>
+    );
+  }
+  if (step === 'conflicts') {
+    return (
+      <Modal title={title} onClose={() => onSaved(`${saved.text} Não foi acrescentada ao plano.`)} wide>
+        <p className="muted">{saved.text}</p>
+        <ConflictChoices conflicts={pending.conflicts}
+          onCancel={() => onSaved(`${saved.text} Não foi acrescentada ao plano.`)}
+          onDone={(choices) => { setBusy(true); addDays2(saved.id, saved.text, choices); }} />
+      </Modal>
+    );
+  }
 
   return (
-    <Modal title={recipe.id ? (canEdit ? 'Editar receita' : recipe.name) : 'Nova receita'} onClose={onClose} wide>
+    <Modal title={title} onClose={onClose} wide>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
         <Field label="Nome"><input value={name} onChange={(e) => setName(e.target.value)} required disabled={!canEdit} /></Field>
@@ -410,24 +621,30 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
             <Field label="Pratos por semana (estimativa)"><input inputMode="numeric" value={weeklyEst} onChange={(e) => setWeeklyEst(e.target.value)} disabled={!canEdit} placeholder="Ex.: 40" /></Field>
           </div>
         )}
-        <h3>Ingredientes (quantidade por dose)</h3>
-        {products.data && items.map((it, idx) => (
-          <div className="entry" key={idx}>
-            <select value={it.product_id} disabled={!canEdit} onChange={(e) => setItems(items.map((x, j) => j === idx ? { ...x, product_id: Number(e.target.value) } : x))}>
-              <option value="">— escolher produto —</option>
-              {products.data.filter((p) => p.track_mode !== 'nivel' || p.id === it.product_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <input className="qty" inputMode="decimal" value={it.qty} disabled={!canEdit} aria-label="Quantidade por dose"
-              onChange={(e) => setItems(items.map((x, j) => j === idx ? { ...x, qty: e.target.value } : x))} />
-            <span className="muted">{unitOf(it.product_id)}</span>
-            {canEdit && <button type="button" className="icon" aria-label="Remover" onClick={() => setItems(items.filter((_, j) => j !== idx))}>✕</button>}
-          </div>
-        ))}
-        {canEdit && <button type="button" className="btn small" onClick={() => setItems([...items, { product_id: '', qty: '' }])}>+ Ingrediente</button>}
+        <h3>Ingredientes</h3>
+        <div className="entry">
+          <span>Quantidades para</span>
+          <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => changeDoses(e.target.value)} aria-label="Quantidades para quantas doses" />
+          <span>dose(s)</span>
+        </div>
+        <p className="muted small-text">{recipe.id ? 'Mudar o número de doses recalcula as quantidades mostradas.' : 'Escreva as quantidades para o número de doses indicado; a app guarda-as por dose.'}</p>
+        {products && (
+          <IngredientRows rows={rows} setRows={setRows} products={products} setProducts={setProducts}
+            averages={avgs.data || []} doses={doses} canEdit={canEdit} />
+        )}
         <Field label="Modo de preparação (opcional)"><textarea rows="3" value={instructions} onChange={(e) => setInstructions(e.target.value)} disabled={!canEdit} /></Field>
+        {canEdit && can('plan:write') && (
+          <details className="serve-days" open={days.length > 0}>
+            <summary>Servir em (opcional)</summary>
+            <DayPicker days={days} onChange={setDays} defaultPortions={doses} />
+          </details>
+        )}
+        {recipe.scheduled?.length > 0 && (
+          <p className="muted small-text">Alteração marcada: a partir de {recipe.scheduled.map((s) => fmtDate(s.valid_from)).join(', ')} esta receita muda de ingredientes.</p>
+        )}
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>{canEdit ? 'Cancelar' : 'Fechar'}</button>
-          {canEdit && <button className="btn primary">Guardar</button>}
+          {canEdit && <button className="btn primary" disabled={busy || !products}>{busy ? 'A guardar…' : 'Guardar'}</button>}
         </div>
       </form>
     </Modal>
