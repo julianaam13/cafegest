@@ -120,16 +120,12 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 - **Acesso:** só o gerente vê utilizadores e auditoria. Desativar uma conta tira o acesso sem apagar o histórico.
 - Falta (para uso real): política de retenção do `audit_log` e informar os funcionários do registo de atividade.
 
-## Assistente de receitas com IA (opcional)
+## Assistente (sem IA)
 
-- Desligado por omissão: sem `ANTHROPIC_API_KEY` só usa uma base local de receitas.
-- Se ligado, o backend faz um pedido HTTPS ao serviço de IA com **apenas o nome do prato**. Não saem dados de stock,
-  vendas, fornecedores nem utilizadores. A chave fica só no `.env` (nunca no frontend).
-- A resposta é tratada como dados não confiáveis: validada e limitada (nomes, quantidades, unidades permitidas,
-  máximo de ingredientes) antes de chegar ao ecrã, e **nunca é guardada sem confirmação** do gerente.
-- O endpoint exige a permissão de editar receitas e tem limite de pedidos próprio; cada uso fica na auditoria.
-- Rede: o `backend` está na `frontend_net` (com saída) e na `backend_net` (interna). A saída para a Internet vem da
-  `frontend_net`; a base de dados continua apenas na rede interna, sem saída.
+- O assistente deixou de usar um serviço de IA: não há chave de API externa nem dados a sair do servidor por causa dele.
+  Decisão: a receita é conhecimento da equipa, a IA não é fiável nas quantidades, tem custo e enviaria dados a terceiros.
+- Usa as mesmas rotas e permissões que as páginas (só o gerente cria/edita receitas e muda o plano).
+- Rede: o `backend` está na `frontend_net` e na `backend_net` (interna); a base de dados continua apenas na rede interna, sem saída.
 
 ## Diagrama de rede e implementação
 
@@ -138,13 +134,13 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 (Versão vetorial: [diagrama-rede.svg](diagrama-rede.svg).) Resumo: os telemóveis/PC do café falam **só HTTPS** com o nginx;
 o nginx fala com o backend na `frontend_net`; o backend fala com a base de dados na `backend_net`, que é **interna**
 (sem Internet nem acesso ao anfitrião) e onde a BD não publica nenhuma porta. A Internet só é usada em saída, e só
-para o assistente de IA (opcional) e para uma cópia externa dos backups (recomendada).
+para o bot do Telegram (opcional) e para uma cópia externa dos backups (recomendada).
 
 ## 5.1. O que acontece quando a ligação falha
 
 | Falha | Efeito | Reação |
 |---|---|---|
-| **Internet do café em baixo** | Nenhum, no trabalho diário (tudo corre na rede local). O assistente usa a base local em vez da IA. | Automática |
+| **Internet do café em baixo** | Nenhum, no trabalho diário (tudo corre na rede local). | Automática |
 | **Wi-Fi/LAN em baixo** | Os telemóveis não chegam ao servidor: a aplicação mostra erro de ligação e nada se perde, porque nada foi enviado. | Reentrar quando voltar |
 | **Servidor em baixo** | Indisponível até voltar. | `docker compose up -d`; backup se houver dano |
 | **Base de dados em baixo** | A API responde 503 com mensagem clara; o resto do sistema continua de pé (testado em `teste-falha-bd.sh`). | Recuperação por backup |

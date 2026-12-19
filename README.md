@@ -31,13 +31,27 @@ Só existem duas contas: o **gerente** e o **gestor de stock**. Não há criaç�
 (ver a decisão em [docs/comparacao-utilizadores.md](docs/comparacao-utilizadores.md)). Bases de dados antigas
 são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as contas individuais são removidas.
 
-### Assistente com IA (opcional)
+### Assistente (sem IA)
 
-Em **Assistente** há um guia passo a passo para criar receitas, produtos e encomendas. Para receitas,
-propõe os ingredientes por dose (ingrediente · quantidade · unidade) e o utilizador revê antes de guardar.
-Funciona sem IA, com uma pequena base local de pratos. Para usar IA, ponha `ANTHROPIC_API_KEY` no `.env`
-(só o nome do prato sai do servidor). O `backend` já tem saída para a Internet através da `frontend_net`;
-a `backend_net` continua interna (a BD não tem saída).
+Em **Assistente** há um guia que faz uma pergunta de cada vez, com botões, para quem não sabe onde está cada coisa:
+receitas (ver, criar ou editar pelo nome), produtos, encomendas e "o que precisa de atenção". Mostra um resumo e
+só grava quando se confirma. Não usa inteligência artificial: as receitas são as do café (quem cozinha sabe-as) e
+a app só faz as contas (doses, stock, compras, custos). Ao escrever um ingrediente sugere a quantidade média por dose
+que o café já usa noutros pratos.
+
+### Receitas e plano semanal
+
+- **Quantidades para N doses**: escrevem-se as quantidades para o número de doses que se quiser (ex.: 2,5 kg para 10);
+  a app guarda por dose (0,25 kg) e ajusta a qualquer número de doses. Aceita g/ml nos produtos em kg/l.
+- **Servir em (opcional)**: ao criar uma receita escolhem-se logo os dias (esta semana, a próxima ou outra data), com as
+  mesmas doses ou doses diferentes por dia.
+- **Prato repetido no mesmo dia**: ao acrescentar um prato que já lá está, pergunta se soma as doses, substitui ou escolhe
+  outro dia. Ao **copiar a semana anterior** para uma semana que já tem pratos, pergunta se os mantém ou substitui tudo.
+- **Dias que já passaram** só se veem: não se acrescentam nem mudam pratos (a página e a API recusam).
+- **Versões das receitas**: ao mudar os ingredientes escolhe-se a partir de quando valem (hoje ou outra data) e vê-se o
+  impacto (dias do plano afetados, o que muda na lista de compras, custo por dose). Os dias anteriores continuam com a
+  receita antiga, por isso o histórico não muda. O stock não é tocado.
+- Se o plano for alterado noutro separador enquanto se edita, ao guardar a página avisa e pede para recarregar.
 
 ### Checklist de compras (também sem ligação)
 
@@ -90,7 +104,7 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** (mais/menos vendidos, esgotados, sobras em excesso, tendência, dia da semana).
 6. **Épocas festivas** — comprado/vendido/sobras por ano, comparação entre anos e **quantidade sugerida** para o ano seguinte.
 7. **Administração** (gerente) — contas (repor palavra-passe, desbloquear) e registo de auditoria.
-8. **Assistente** — guia passo a passo (receitas com sugestão de ingredientes, produtos, encomendas, resumo do dia).
+8. **Assistente** — guia passo a passo (receitas e plano, produtos, encomendas, resumo do dia), sem IA.
 9. Extras: fornecedores, exportação para Excel (CSV), lista de compras em PDF e texto para WhatsApp, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
 
 ## Testes e evidências
@@ -150,8 +164,6 @@ Depois de 5 palavras-passe erradas a conta fica bloqueada **1 minuto** (`LOCK_MI
   (pratos vendidos x preço, menos o custo dos ingredientes desses pratos) e o gasto por fornecedor.
 - **Ingredientes por semana** (Receitas): usa a média dos pratos vendidos nas últimas 4 semanas; enquanto não houver vendas
   registadas, usa a estimativa de pratos por semana. Compara com o stock e mostra o que falta.
-- **Assistente, "Vou cozinhar um prato"**: escreva por exemplo *carne alentejana para 12 pessoas*. Usa a sua receita se existir
-  (senão a IA ou a base local), calcula as quantidades e compara com o stock, e pode encomendar o que falta.
 - Os ingredientes gastos nos pratos **não são abatidos automaticamente ao stock**: os cálculos de lucro e consumo são teóricos
   (pratos vendidos x quantidade da receita). As saídas de stock continuam a ser registadas à mão.
 
