@@ -321,3 +321,73 @@ export function ImpactSummary({ impact }) {
     </div>
   );
 }
+
+// ---------- Copiar a semana anterior (página do plano e assistente) ----------
+// entries/prevE: [{ day_of_week, recipe_id, portions }]; isPastDay(day) -> o dia já passou nesta semana
+export function copyConflictsOf({ entries, prevE, isPastDay }) {
+  return prevE.map((p) => {
+    const m = entries.find((x) => !isPastDay(x.day_of_week) && x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
+    // com as mesmas doses não há nada a decidir: fica como está
+    return m && Number(m.portions) !== Number(p.portions) ? { key: `${p.day_of_week}:${p.recipe_id}`, day: p.day_of_week, recipe_id: p.recipe_id, mine: Number(m.portions), prev: Number(p.portions) } : null;
+  }).filter(Boolean);
+}
+// mode 'replace': os dias que faltam ficam iguais à semana anterior; 'keep': junta, e nos pratos repetidos
+// choices[key] = 'mine' (fica o que está), 'prev' (fica o da semana anterior) ou 'sum'. Os dias passados não mudam.
+export function mergePrevWeek({ entries, prevE, isPastDay, mode, choices = {} }) {
+  const past = entries.filter((e) => isPastDay(e.day_of_week));
+  if (mode === 'replace') return [...past, ...prevE.map((e) => ({ ...e }))];
+  const next = entries.filter((e) => !isPastDay(e.day_of_week) && e.recipe_id).map((e) => ({ ...e }));
+  for (const p of prevE) {
+    const i = next.findIndex((x) => x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
+    if (i < 0) { next.push({ ...p }); continue; }
+    const c = choices[`${p.day_of_week}:${p.recipe_id}`];
+    if (c === 'prev') next[i].portions = p.portions;
+    if (c === 'sum') next[i].portions = Math.min(1000, Number(next[i].portions) + Number(p.portions));
+  }
+  return [...past, ...next];
+}
+
+// ---------- Escolher dias para um prato, confirmar e resolver pratos repetidos ----------
+export function PlanDays({ rec, doses, onCancel, onDone }) {
+  const [days, setDays] = useState([]);
+  const [stage, setStage] = useState('pick'); // pick | confirm | conflicts
+  const [conflicts, setConflicts] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function send(choices = {}) {
+    setBusy(true); setError('');
+    try {
+      const r = await addToPlan(rec.id, days, choices);
+      if (r.conflicts) { setConflicts(r.conflicts); setStage('conflicts'); setBusy(false); return; }
+      const n = days.filter((d) => choices[d.date] !== 'skip').length;
+      onDone(n ? `Pronto: "${rec.name}" está no plano em ${n} dia(s).` : 'Não acrescentei nenhum dia.');
+    } catch (e) { setError(e.message); setBusy(false); }
+  }
+
+  if (stage === 'conflicts') return <ConflictChoices conflicts={conflicts} onDone={send} onCancel={onCancel} />;
+  if (stage === 'confirm') {
+    return (
+      <div className="review">
+        <p>Vou acrescentar <strong>{rec.name}</strong>:</p>
+        <ul className="plain">{days.map((d) => <li key={d.date}>{dayLong(d.date)}: {d.portions} doses</li>)}</ul>
+        <Alert>{error}</Alert>
+        <div className="actions">
+          <button type="button" className="btn primary" onClick={() => send()} disabled={busy}>Confirmar</button>
+          <button type="button" className="btn" onClick={() => setStage('pick')} disabled={busy}>Corrigir</button>
+          <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancelar</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="review">
+      <DayPicker days={days} onChange={setDays} defaultPortions={doses} />
+      <Alert>{error}</Alert>
+      <div className="actions">
+        <button type="button" className="btn primary" disabled={!days.length} onClick={() => { const e = daysError(days); if (e) setError(e); else { setError(''); setStage('confirm'); } }}>Continuar</button>
+        <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
+      </div>
+    </div>
+  );
+}

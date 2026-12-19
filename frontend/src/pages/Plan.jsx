@@ -8,7 +8,7 @@ import {
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
 import {
-  ChangeWhen, ConflictChoices, DayPicker, IngredientRows, addToPlan, buildItems, dayLong, dayShort, daysError, okQty, rowFromPerDose, sameItems,
+  ChangeWhen, ConflictChoices, DayPicker, IngredientRows, addToPlan, buildItems, dayLong, dayShort, daysError, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek,
 } from '../lib/recipeTools.jsx';
 
 const REASONS = {
@@ -21,7 +21,7 @@ export default function Plan() {
   const { can } = useAuth();
   const [params] = useSearchParams();
   const [tab, setTab] = useState(['semana', 'compras', 'receitas'].includes(params.get('tab')) ? params.get('tab') : 'semana');
-  const [week, setWeek] = useState(mondayOf(todayLocal()));
+  const [week, setWeek] = useState(mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(params.get('semana') || '') ? params.get('semana') : todayLocal()));
 
   return (
     <>
@@ -133,31 +133,14 @@ function WeekPlan({ week, canEdit }) {
       setCopy({ prev: prevE, step: 'ask' });
     } catch (e) { setKind('error'); setMsg(e.message); }
   }
-  const copyConflicts = (prevE) => prevE.map((p) => {
-    const m = entries.find((x) => !isPast(x.day_of_week) && x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
-    return m ? { key: `${p.day_of_week}:${p.recipe_id}`, day: p.day_of_week, recipe_id: p.recipe_id, mine: Number(m.portions), prev: Number(p.portions) } : null;
-  }).filter(Boolean);
   function keepMine() {
-    const conflicts = copyConflicts(copy.prev);
+    const conflicts = copyConflictsOf({ entries, prevE: copy.prev, isPastDay: isPast });
     if (!conflicts.length) { applyCopy('keep', copy.prev); return; }
     setCopy({ ...copy, step: 'conflicts', conflicts, choices: Object.fromEntries(conflicts.map((c) => [c.key, 'mine'])) });
   }
   function applyCopy(mode, prevE, choices = {}) {
     const past = entries.filter((e) => isPast(e.day_of_week));
-    let next;
-    if (mode === 'replace') next = [...past, ...prevE];
-    else {
-      next = entries.filter((e) => !isPast(e.day_of_week) && e.recipe_id).map((e) => ({ ...e }));
-      for (const p of prevE) {
-        const i = next.findIndex((x) => x.day_of_week === p.day_of_week && x.recipe_id === p.recipe_id);
-        if (i < 0) { next.push(p); continue; }
-        const c = choices[`${p.day_of_week}:${p.recipe_id}`];
-        if (c === 'prev') next[i].portions = p.portions;
-        if (c === 'sum') next[i].portions = Math.min(1000, Number(next[i].portions) + Number(p.portions));
-      }
-      next = [...past, ...next];
-    }
-    edit(next); setCopy(null); setDup(null);
+    edit(mergePrevWeek({ entries, prevE, isPastDay: isPast, mode, choices })); setCopy(null); setDup(null);
     setKind('info');
     setMsg(`Plano da semana anterior copiado${mode === 'keep' ? ' (os pratos que já estavam ficaram)' : ''}.${past.length || prevE.length < 7 ? ' Os dias que já passaram não mudam.' : ''} Guarde para confirmar ou descarte.`);
   }
