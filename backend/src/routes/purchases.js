@@ -35,24 +35,23 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
     const results = [];
     for (const op of ops) {
       try {
-        let warning = null;
+        let reasons = null;
         const status = await db.tx(async (q) => {
-          const ins = await q('INSERT IGNORE INTO purchase_ops (op_id, product_id, qty, username) VALUES (?, ?, ?, ?)', [op.op_id, op.product_id, op.qty, req.user.username]);
-          if (!ins.affectedRows) return 'duplicate';
-          const prod = await q('SELECT track_mode, qty, unit_cost FROM products WHERE id = ? FOR UPDATE', [op.product_id]);
+          const prod = await q('SELECT name, unit, track_mode, qty, unit_cost FROM products WHERE id = ? FOR UPDATE', [op.product_id]);
           if (!prod.length) throw new HttpError(404, 'Produto não encontrado');
           const p = prod[0];
-          // O stock entra sempre (a mercadoria existe). Um preço absurdo ou fora do normal, sem confirmação,
-          // não entra no custo médio: o aviso volta ao telemóvel e o gerente pode corrigir.
-          let usePrice = op.unit_price !== null && op.unit_price > 0;
-          if (usePrice) {
-            const check = checkPrice({ unitPrice: op.unit_price, qty: op.qty, history: await recentPrices(q, op.product_id), unitCost: p.unit_cost });
-            if (check.level === 'refuse' || (check.level === 'confirm' && !op.confirm_price)) {
-              usePrice = false;
-              warning = `Preço não usado no custo médio: ${check.reasons.join(' ')}`;
-            }
+          // Preço fora do normal: a compra NÃO é aplicada e volta ao telemóvel para corrigir ou confirmar.
+          // (Não se grava o op_id, por isso a mesma compra pode ser reenviada depois de corrigida.)
+          const hasPrice = op.unit_price !== null && op.unit_price > 0;
+          if (hasPrice) {
+            const check = checkPrice({ unitPrice: op.unit_price, qty: op.qty, history: await recentPrices(q, op.product_id), unitCost: p.unit_cost, unit: p.unit });
+            if (check.level === 'refuse') { reasons = check.reasons.map((t) => `${p.name}: ${t}`); return 'rejected'; }
+            if (check.level === 'confirm' && !op.confirm_price) { reasons = check.reasons.map((t) => `${p.name}: ${t}`); return 'needs_confirm'; }
           }
-          if (usePrice) {
+          const ins = await q('INSERT IGNORE INTO purchase_ops (op_id, product_id, qty, username) VALUES (?, ?, ?, ?)', [op.op_id, op.product_id, op.qty, req.user.username]);
+          if (!ins.affectedRows) return 'duplicate';
+          // Confirmado (ou normal): entra sempre no custo médio
+          if (hasPrice) {
             const before = p.track_mode === 'nivel' ? 0 : Number(p.qty || 0);
             await q('UPDATE products SET unit_cost = ? WHERE id = ?', [weightedAvgCost(p.unit_cost, before, op.qty, op.unit_price), op.product_id]);
             await q(
@@ -67,7 +66,7 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
           }
           return 'applied';
         });
-        results.push({ op_id: op.op_id, status, ...(warning ? { warning } : {}) });
+        results.push({ op_id: op.op_id, status, ...(reasons ? { reasons } : {}) });
       } catch (err) {
         if (isDbDown(err)) throw err; // BD em baixo: o cliente mantém a fila e tenta mais tarde
         results.push({ op_id: op.op_id, status: 'error', error: err.message });
@@ -76,7 +75,7 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
 
     const n = (s) => results.filter((x) => x.status === s).length;
     await audit(req, 'compras_checklist', 'shopping', null,
-      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('error')} com erro${req.user.viaKey ? ` (chave: ${req.user.viaKey})` : ''}`);
+      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('needs_confirm') + n('rejected')} com preço por rever, ${n('error')} com erro${req.user.viaKey ? ` (chave: ${req.user.viaKey})` : ''}`);
     res.json({ results });
   }));
 

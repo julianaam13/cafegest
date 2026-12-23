@@ -86,3 +86,20 @@ test('cópia da lista: guarda e recupera, por semana', () => {
   assert.ok(loadSnapshot(st, '2026-12-07').savedAt > 0);
   assert.equal(loadSnapshot(st, '2026-12-14'), null);
 });
+
+test('preço fora do normal (needs_confirm / rejected): sai da fila e fica "por rever" com os motivos', async () => {
+  const q = createQueue(memory(), seq());
+  q.add({ ...item(1), unit_price: 13 }); q.add({ ...item(2), unit_price: 900 });
+  const [a, b] = q.pending();
+  const r = await q.flush(async () => ({ results: [
+    { op_id: a.op_id, status: 'needs_confirm', reasons: ['P1: 13,00 € por kg parece alto'] },
+    { op_id: b.op_id, status: 'rejected', reasons: ['P2: demasiado alto'] },
+  ] }));
+  assert.equal(r.review, 2);
+  assert.equal(q.pending().length, 0);
+  assert.deepEqual(q.review().map((x) => [x.product_id, x.level]), [[1, 'confirm'], [2, 'refuse']]);
+  // "Está certo": volta à fila com confirmação e deixa de estar por rever
+  q.add({ ...item(1), unit_price: 13, confirm_price: true });
+  assert.deepEqual(q.review().map((x) => x.product_id), [2]);
+  assert.equal(q.pending()[0].confirm_price, true);
+});

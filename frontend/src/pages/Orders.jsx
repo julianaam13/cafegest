@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { get, patch, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 
 // Três secções, por ordem de prioridade: por encomendar (agrupadas por fornecedor, para contactar cada
@@ -52,7 +52,7 @@ export default function Orders() {
       <PageHead title="Encomendas">
         {can('orders:create') && <button className="btn primary" onClick={() => setCreating(true)}>+ Nova encomenda</button>}
       </PageHead>
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={list} />
       {list.data && (
         <>
@@ -212,7 +212,6 @@ function ReceiveModal({ order, warn, onClose, onConfirm }) {
         {sure && (
           <Alert kind="info">
             {warn.reasons.map((r) => <div key={r}>{r}</div>)}
-            <div>Corrija o preço, ou confirme se está certo.</div>
           </Alert>
         )}
         <Field label={`Preço pago por ${order.unit || 'unidade'} (€, opcional)`}>
@@ -221,7 +220,8 @@ function ReceiveModal({ order, warn, onClose, onConfirm }) {
         {bad && <Alert>Escreva um número, ex.: 5,20</Alert>}
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
-          <button className="btn primary" disabled={bad}>{sure ? 'Confirmar mesmo assim' : 'Confirmar receção'}</button>
+          {sure && <button type="button" className="btn" onClick={() => { setPrice(''); }}>Corrigir</button>}
+          <button className="btn primary" disabled={bad}>{sure ? 'Está certo' : 'Confirmar receção'}</button>
         </div>
       </form>
     </Modal>

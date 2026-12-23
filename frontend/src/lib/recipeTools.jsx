@@ -66,17 +66,9 @@ export function IngredientRows({ rows, setRows, products, setProducts, averages 
         return (
           <div className="ingredient" key={i}>
             <div className="entry">
-              <select value={r.product_id || ''} disabled={!canEdit} aria-label={`Ingrediente ${i + 1}`}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === '__new') return set(i, { product_id: '', creating: true });
-                  const np = prod(v);
-                  return set(i, { product_id: v ? Number(v) : '', unit: np?.unit || '', creating: false });
-                }}>
-                <option value="">— escolher produto —</option>
-                {choices.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                {canEdit && <option value="__new">+ Criar produto novo…</option>}
-              </select>
+              <ProductSearch products={choices} value={r.product_id} disabled={!canEdit} label={`Ingrediente ${i + 1}`}
+                onPick={(np) => set(i, { product_id: np.id, unit: np.unit || '', creating: false, newName: '' })}
+                onCreate={canEdit ? (text) => set(i, { product_id: '', creating: true, newName: text }) : null} />
               <input className="qty" inputMode="decimal" value={r.qty} disabled={!canEdit} aria-label={`Quantidade de ${p?.name || `ingrediente ${i + 1}`} para ${n} doses`}
                 onChange={(e) => set(i, { qty: e.target.value })} />
               {p && (
@@ -95,6 +87,7 @@ export function IngredientRows({ rows, setRows, products, setProducts, averages 
             )}
             {r.creating && (
               <NewProduct
+                initialName={r.newName || ''}
                 onCancel={() => set(i, { creating: false })}
                 onCreated={(np) => { setProducts?.([...products, np].sort((x, y) => x.name.localeCompare(y.name, 'pt'))); set(i, { product_id: np.id, unit: np.unit, creating: false }); }}
               />
@@ -103,6 +96,51 @@ export function IngredientRows({ rows, setRows, products, setProducts, averages 
         );
       })}
       {canEdit && <button type="button" className="btn small" onClick={() => setRows([...rows, { product_id: '', qty: '', unit: '' }])}>+ Ingrediente</button>}
+    </div>
+  );
+}
+
+// Campo para escrever o nome do ingrediente: sugere produtos do stock e, se não existir, "Criar «X»"
+export function ProductSearch({ products, value, onPick, onCreate, disabled, label }) {
+  const current = products.find((p) => p.id === Number(value));
+  const [text, setText] = useState(current?.name || '');
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  useEffect(() => { setText(current?.name || ''); }, [current?.name]);
+  const q = norm(text);
+  const matches = (q ? products.filter((p) => norm(p.name).includes(q)) : products)
+    .sort((a, b) => (norm(a.name).startsWith(q) ? 0 : 1) - (norm(b.name).startsWith(q) ? 0 : 1) || a.name.localeCompare(b.name, 'pt'))
+    .slice(0, 8);
+  const exact = products.some((p) => norm(p.name) === q);
+  const options = [...matches.map((p) => ({ p })), ...(onCreate && q && !exact ? [{ create: text.trim() }] : [])];
+  const choose = (o) => {
+    setOpen(false);
+    if (o.p) { setText(o.p.name); onPick(o.p); } else onCreate(o.create);
+  };
+  return (
+    <div className="combo">
+      <input value={text} disabled={disabled} aria-label={label} placeholder="Escreva o produto…" autoComplete="off"
+        role="combobox" aria-expanded={open} aria-autocomplete="list"
+        onFocus={() => setOpen(true)}
+        onBlur={() => { setOpen(false); if (current && text !== current.name) setText(current.name); }}
+        onChange={(e) => { setText(e.target.value); setOpen(true); setHi(0); }}
+        onKeyDown={(e) => {
+          if (!open || !options.length) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(options.length - 1, h + 1)); }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+          if (e.key === 'Enter') { e.preventDefault(); choose(options[hi]); }
+          if (e.key === 'Escape') setOpen(false);
+        }} />
+      {open && !disabled && options.length > 0 && (
+        <ul className="combo-list" role="listbox">
+          {options.map((o, k) => (
+            <li key={o.p ? o.p.id : '__new'} role="option" aria-selected={k === hi} className={`${k === hi ? 'hi' : ''} ${o.create ? 'create' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
+              {o.p ? <>{o.p.name} <small className="muted">{o.p.unit}</small></> : <>Criar «{o.create}»</>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

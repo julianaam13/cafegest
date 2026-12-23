@@ -10,28 +10,37 @@ test('median: par, ímpar e vazio', () => {
   assert.equal(median([]), null);
 });
 
-test('preço: 2000 € por unidade é recusado; 499 não', () => {
+test('preço: 100 € ou mais por unidade é recusado; 99 não', () => {
   assert.equal(checkPrice({ unitPrice: 2000, qty: 1 }).level, 'refuse');
-  assert.equal(checkPrice({ unitPrice: 500, qty: 1 }).level, 'refuse');
-  assert.equal(checkPrice({ unitPrice: 20, qty: 1 }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 100, qty: 1 }).level, 'refuse');
+  assert.equal(checkPrice({ unitPrice: 99, qty: 1 }).level, 'ok');
+  assert.match(checkPrice({ unitPrice: 800, qty: 1, unit: 'kg' }).reasons[0], /800,00 € por kg é demasiado alto/);
 });
 
 test('preço: total da linha >= 500 € pede confirmação', () => {
   const c = checkPrice({ unitPrice: 20, qty: 30 });
   assert.equal(c.level, 'confirm');
-  assert.match(c.reasons[0], /total da linha/);
+  assert.match(c.reasons[0], /total é 600,00 €/);
 });
 
-test('preço: mais de 3x acima ou abaixo da mediana pede confirmação; dentro do normal não', () => {
-  const history = [8, 8.2, 7.8];
-  assert.equal(checkPrice({ unitPrice: 30, qty: 1, history }).level, 'confirm');
-  assert.equal(checkPrice({ unitPrice: 2, qty: 1, history }).level, 'confirm');
-  assert.equal(checkPrice({ unitPrice: 9.5, qty: 1, history }).level, 'ok');
+test('preço: compara com o ÚLTIMO preço: +50% confirma, 3x recusa; metade confirma, 1/3 recusa', () => {
+  const history = [8, 2, 2]; // o mais recente primeiro: conta o 8
+  assert.equal(checkPrice({ unitPrice: 11, qty: 1, history }).level, 'ok');
+  const hi = checkPrice({ unitPrice: 13, qty: 1, history, unit: 'kg' });
+  assert.equal(hi.level, 'confirm');
+  assert.match(hi.reasons[0], /parece alto \(o último preço: 8,00 €\)\. Confirme o valor que pagou/);
+  assert.equal(checkPrice({ unitPrice: 24, qty: 1, history }).level, 'refuse');
+  assert.equal(checkPrice({ unitPrice: 4, qty: 1, history }).level, 'confirm');
+  assert.equal(checkPrice({ unitPrice: 2.6, qty: 1, history }).level, 'refuse');
+  assert.ok(!/vírgula/.test(JSON.stringify(checkPrice({ unitPrice: 24, qty: 1, history }))));
 });
 
-test('preço: sem histórico usa o custo médio (10x)', () => {
-  assert.equal(checkPrice({ unitPrice: 30, qty: 1, history: [8], unitCost: 8 }).level, 'ok');
-  assert.equal(checkPrice({ unitPrice: 90, qty: 1, history: [], unitCost: 8 }).level, 'confirm');
+test('preço: sem histórico usa o custo médio; sem nada só os limites fixos', () => {
+  assert.equal(checkPrice({ unitPrice: 9, qty: 1, history: [], unitCost: 8 }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 13, qty: 1, history: [], unitCost: 8 }).level, 'confirm');
+  assert.match(checkPrice({ unitPrice: 13, qty: 1, history: [], unitCost: 8 }).reasons[0], /custo médio/);
+  assert.equal(checkPrice({ unitPrice: 30, qty: 1, history: [], unitCost: 8 }).level, 'refuse');
+  assert.equal(checkPrice({ unitPrice: 60, qty: 1 }).level, 'ok');
 });
 
 test('prazo "dura N dias": ok, último dia, passou, sem prazo e sem stock', () => {
@@ -63,7 +72,7 @@ let order; let history;
 let app;
 const handler = (sql, params) => {
   if (/FROM orders WHERE id = \? FOR UPDATE/.test(sql)) return [order];
-  if (/SELECT unit_cost FROM products/.test(sql)) return [{ unit_cost: 8 }];
+  if (/SELECT unit_cost, unit FROM products/.test(sql)) return [{ unit_cost: 8, unit: 'kg' }];
   if (/SELECT unit_price FROM price_log/.test(sql)) return history.map((unit_price) => ({ unit_price }));
   if (/SELECT track_mode, qty, unit_cost FROM products/.test(sql)) return [{ track_mode: 'quantidade', qty: 1, unit_cost: 8 }];
   if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return [{ qty: 1 }];
@@ -83,10 +92,17 @@ test('encomenda: preço absurdo (2000 €) é recusado com 400', async () => {
   assert.match(r.data.error, /demasiado alto/);
 });
 
-test('encomenda: preço 3x fora do normal pede confirmação (409) e nada fica gravado', async () => {
+test('encomenda: 3x o último preço é recusado (400)', async () => {
+  fresh();
+  const r = await receive({ unit_price: 30 });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /triplo/);
+});
+
+test('encomenda: preço 50% acima do último pede confirmação (409) e nada fica gravado', async () => {
   fresh();
   const before = app.db.calls.length;
-  const r = await receive({ unit_price: 30 });
+  const r = await receive({ unit_price: 13 });
   assert.equal(r.status, 409);
   assert.equal(r.data.details.code, 'PRICE_CONFIRM');
   assert.ok(r.data.details.reasons.length >= 1);
@@ -95,7 +111,7 @@ test('encomenda: preço 3x fora do normal pede confirmação (409) e nada fica g
 
 test('encomenda: com confirm_price grava e regista o preço no histórico', async () => {
   fresh();
-  const r = await receive({ unit_price: 30, confirm_price: true });
+  const r = await receive({ unit_price: 13, confirm_price: true });
   assert.equal(r.status, 200);
   assert.ok(app.db.calls.some((c) => c.sql.startsWith('INSERT INTO price_log')));
 });

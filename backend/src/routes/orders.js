@@ -18,7 +18,7 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     const params = [];
     if (req.query.status) { where.push('o.status = ?'); params.push(v.oneOf(String(req.query.status), STATUSES, 'estado')); }
     const rows = await db.query(
-      `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, o.supplier_id, s.name AS supplier_name,
+      `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, o.supplier_id, s.name AS supplier_name, s.delivery_days,
               o.status, o.note, o.unit_price, o.created_by_name, o.created_at, o.updated_at
          FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -83,12 +83,12 @@ export default function orderRoutes({ db, audit, requirePerm }) {
 
       // Preço fora do normal: recusa (absurdo) ou pede confirmação (nada é gravado até confirmar)
       if (status === 'recebido' && unitPrice !== null && unitPrice > 0) {
-        const pr = o.product_id ? await q('SELECT unit_cost FROM products WHERE id = ?', [o.product_id]) : [];
+        const pr = o.product_id ? await q('SELECT unit_cost, unit FROM products WHERE id = ?', [o.product_id]) : [];
         const history = o.product_id ? await recentPrices(q, o.product_id) : [];
-        const check = checkPrice({ unitPrice, qty: o.qty, history, unitCost: pr[0]?.unit_cost });
+        const check = checkPrice({ unitPrice, qty: o.qty, history, unitCost: pr[0]?.unit_cost, unit: pr[0]?.unit || 'unidade' });
         if (check.level === 'refuse') throw new HttpError(400, check.reasons[0]);
         if (check.level === 'confirm' && !confirmPrice) {
-          throw new HttpError(409, `${check.reasons.join(' ')} Corrija o preço ou confirme.`, { code: 'PRICE_CONFIRM', reasons: check.reasons });
+          throw new HttpError(409, check.reasons.join(' '), { code: 'PRICE_CONFIRM', reasons: check.reasons });
         }
       }
 
