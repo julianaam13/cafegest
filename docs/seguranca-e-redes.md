@@ -41,20 +41,24 @@ Diagrama completo: [diagrama-rede.png](diagrama-rede.png) (também no fim deste 
 
 A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder botões na interface é só conveniência.
 
-| Funcionalidade | Funcionário (stock e compras) | Gerente |
+| Funcionalidade | Gestor de stock | Gerente |
 |---|:-:|:-:|
-| Ver/criar/editar produtos, registar entradas/saídas/perdas | ✔ | ✔ |
-| Apagar produtos; **acertar inventário** | ✘ | ✔ |
-| Ver receitas e plano semanal; ver lista de compras | ✔ | ✔ |
+| Ver produtos, quantidades e **custo médio**; registar entradas/saídas/perdas (todos os produtos) | ✔ | ✔ |
+| Criar produtos; editar produtos **de compra** (supermercado / sem fornecedor) | ✔ | ✔ |
+| Editar produtos **de encomenda** (talho, padaria, pastelaria, bebidas) | ✘ (403) | ✔ |
+| Apagar produtos; **acertar inventário**; corrigir o último preço | ✘ | ✔ |
+| Checklist de compras (com preço) | ✔ | ✔ |
+| Ver o plano semanal (com quantidades por prato); ver a parte "Compras" da lista | ✔ | ✔ |
 | Criar/editar receitas e plano | ✘ | ✔ |
-| Criar encomendas (decidir quantidades) | ✘ | ✔ |
-| Ver encomendas e marcar "encomendado"/"recebido" | ✔ | ✔ |
-| Registar vendas e sobras | ✔ | ✔ |
-| **Estatísticas de vendas** e sugestões de épocas festivas | ✘ | ✔ |
-| Gerir utilizadores, ver auditoria | ✘ | ✔ |
+| Encomendas (ver, criar, marcar "encomendado"/"recebido") | ✘ | ✔ |
+| Fornecedores (criar/editar; o stock só lê os nomes para escolher o fornecedor de um produto de compra) | ✘ | ✔ |
+| Vendas, **estatísticas**, épocas festivas | ✘ | ✔ |
+| Gerir utilizadores, chaves, telemóveis; ver auditoria | ✘ | ✔ |
 
-Reflete o fluxo do formulário: o gerente decide as quantidades a encomendar; o responsável pelas compras
-contacta os fornecedores e executa. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
+Os alertas (`/alerts`) do gestor de stock só incluem produtos de compra e nenhuma encomenda.
+
+Reflete o funcionamento do café: o gerente decide e encomenda aos fornecedores; o gestor de stock (que também
+cozinha) faz as compras no supermercado, regista o stock e vê o plano. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
 
 ## 4. Integridade e validação de dados
 
@@ -182,6 +186,34 @@ Hoje nenhuma parte do CafeGest precisa delas; ficam como ponto de integração, 
 - **Âmbito mínimo ("checklist")**: ver a lista de compras, confirmar compras e ver alertas. Uma chave não consegue gerir contas, criar chaves, nem sequer ler produtos (testado: 403).
 - **Revogável a qualquer momento** pelo gerente; revogar, errar a chave ou desativar a conta dão 401 imediatamente. Cada uso fica na auditoria com o nome da chave.
 - **Comparação em tempo constante** (`timingSafeEqual`) e prefixo público para localizar a chave sem a expor.
+
+## Checklist sem login no telemóvel (credencial do dispositivo)
+
+Problema: a sessão normal vive em `sessionStorage` e desaparece ao fechar a app, por isso sem rede não se conseguia
+voltar a entrar para ver a lista. Solução, com **menor privilégio**:
+
+- **Só a conta de stock e só a checklist.** Com a sessão normal (palavra-passe) iniciada, o stock ativa *Usar a checklist
+  neste telemóvel sem login* (`POST /auth/device-session`). O servidor gera um token aleatório de 256 bits
+  (`cgd_<8 hex>_<64 hex>`), devolve-o **uma única vez** e guarda só o **hash SHA-256** (`device_sessions`).
+- O telemóvel guarda o token em `localStorage` e troca-o (`POST /auth/refresh`, limite de pedidos próprio) por um
+  **JWT de 2 h com `scope: checklist`**. O middleware só deixa esse JWT ler a lista de compras, registar compras e ver os
+  alertas; tudo o resto dá **403** (testado). Não serve para mudar a palavra-passe nem criar outro token.
+- **Expira** ao fim de `SESSION_DAYS_STOCK` dias (30; `0` desliga). **Revogável**: o gerente vê cada telemóvel em
+  Administração ("Checklist no telemóvel de Ana") e termina-o; mudar/repor a palavra-passe do stock termina todos.
+  Cada JWT de checklist é confirmado na BD a cada pedido, por isso terminar tem efeito no **próximo contacto**: o servidor
+  responde 401 e a app apaga o token e as listas guardadas.
+- Sem rede, a app abre na checklist com a última lista guardada; as compras vão para a fila (sem duplicados, ver abaixo).
+- **Risco aceite:** quem tiver o telemóvel desbloqueado vê a lista e pode registar compras durante esse período (impacto
+  baixo: não vê contas, encomendas nem vendas, e cada compra fica na auditoria como "stock"). Mitigação: terminar em
+  Administração, desativar no próprio telemóvel, prazo de 30 dias.
+
+## Preços fora do normal (integridade dos custos)
+
+Um erro de escrita no preço (ex.: 800 € em vez de 8,00 €) estragaria o custo médio e o lucro por prato. O servidor
+compara cada preço com o **último preço pago** do produto (`backend/src/lib/pricing.js`): ≥ 100 €/unidade ou 3x / ⅓ do
+último é **recusado**; > +50%, ≤ metade ou total ≥ 500 € **pede confirmação**. Recusado ou por confirmar, **nada é gravado**
+(nem stock nem custo); a compra volta ao telemóvel para corrigir. Confirmado, entra sempre no custo médio. A checklist faz
+a mesma verificação localmente (sem rede) e o servidor volta a verificar ao sincronizar.
 
 ## Sincronização offline sem duplicados
 

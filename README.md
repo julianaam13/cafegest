@@ -19,7 +19,7 @@ Abra **http://localhost:8080**. É só neste computador (a porta não fica expos
 | Utilizador | Palavra-passe | Perfil |
 |---|---|---|
 | `gerente` | `gerente123` | gerente (tudo) |
-| `stock` | `stock123` | gestor de stock (stock, compras, vendas) |
+| `stock` | `stock123` | gestor de stock (compras no supermercado, stock, plano só para ver) |
 
 As palavras-passe vêm do `.env` (`GERENTE_PASSWORD`, `STOCK_PASSWORD`). Com `SEED_DEMO=true`, são repostas a cada arranque, por isso mudar o `.env` e fazer `docker compose up -d` basta (também desbloqueia a conta).
 
@@ -30,6 +30,18 @@ Parar: `docker compose down` (os dados ficam guardados). Apagar tudo, incluindo 
 Só existem duas contas: o **gerente** e o **gestor de stock**. Não há criação de contas nem modo alternável
 (ver a decisão em [docs/comparacao-utilizadores.md](docs/comparacao-utilizadores.md)). Bases de dados antigas
 são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as contas individuais são removidas.
+
+| | Gerente | Gestor de stock |
+|---|---|---|
+| Início | encomendas, a chegar, stock baixo, prazo, doses, hoje | compras por fazer, por sincronizar, alertas dos produtos de compra, hoje |
+| Checklist de compras | sim | sim (também sem login neste telemóvel, ver abaixo) |
+| Stock: ver quantidades e custo médio | sim | sim |
+| Stock: entradas, saídas, perdas | todos os produtos | todos os produtos |
+| Stock: criar e editar produtos | todos | só os de compra (supermercado / sem fornecedor); os de encomenda são do gerente |
+| Acertar inventário, apagar, corrigir último preço | sim | não |
+| Plano da semana | ver e editar; receitas | só ver (com as quantidades de cada prato); sem receitas |
+| Lista de compras | encomendas e compras | só a parte das compras |
+| Encomendas, fornecedores, vendas, estatísticas, épocas festivas, administração | sim | não (o menu não aparece e a API responde 403) |
 
 ### Assistente (sem IA)
 
@@ -72,8 +84,15 @@ ficou por comprar continua lá.
 - **Para abrir a aplicação sem ligação**, o telemóvel tem de a ter aberto antes (e instalada: *Adicionar ao ecrã principal*)
   e o endereço tem de ser **HTTPS de confiança**: os navegadores só deixam guardar a aplicação assim. O endereço
   `https://….ts.net` do Tailscale já é (ver a secção seguinte). Em `http://localhost` (neste computador) também funciona.
-- **Limites:** a sessão tem de estar aberta antes de ficar sem rede (se fechar a aplicação sem rede, é preciso ligação para
-  voltar a entrar). Fora do café, com o Tailscale, as compras sincronizam assim que o telemóvel tiver Internet.
+- **Checklist sem login neste telemóvel** (só o gestor de stock): com a sessão iniciada, no fundo da Checklist, *Usar a
+  checklist neste telemóvel sem login*. A partir daí, ao abrir a app sem sessão (mesmo sem rede) abre logo na Checklist,
+  com a última lista guardada; o botão **Entrar** leva ao login para o resto da app. Só dá acesso à checklist (ver a lista,
+  registar compras); vale 30 dias (`SESSION_DAYS_STOCK` no `.env`, 0 desliga); no servidor fica só o hash; podem ser
+  vários telemóveis. O gerente vê e termina cada um em **Administração → Checklist em telemóveis**: no próximo contacto
+  com o servidor o telemóvel apaga o acesso e a lista guardada. Mudar ou repor a palavra-passe do stock também termina todos.
+- **Preço fora do normal** (ver *Compras, encomendas e preços*): a checklist avisa logo, mesmo sem rede (leva o último
+  preço de cada produto). Recusado → corrigir na linha; fora do normal → **Está certo** / **Corrigir**. Se o servidor ainda
+  assim o estranhar ao sincronizar, a compra não entra no stock e aparece em **Preços para rever**.
 
 ### Acesso de fora do café (Tailscale)
 
@@ -107,9 +126,15 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 - **Quantidade habitual de encomenda**: se o gerente não a definiu, o item aparece como "sem quantidade definida" com ligação para a ficha do produto.
 - **Quantidades**: abaixo de 1 kg / 1 l mostram-se em g / ml (0,2 kg = 200 g). O stock e os custos continuam em kg / l.
 - **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece no Início com o botão "Registar perda". Produtos sem prazo nunca mostram nada.
-- **Preços fora do normal**: um preço por unidade de 500 € ou mais é recusado; um total de linha de 500 € ou mais, ou um preço mais de 3x acima/abaixo da mediana dos últimos preços do produto, pede confirmação. Limites em `backend/src/lib/pricing.js`. O gerente pode corrigir o último preço em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se).
-- **Início**: cada linha de "Por encomendar", "Stock baixo" e "Prazo ultrapassado" é clicável (seta ›) e abre a página certa.
-- **Dados de demonstração**: receitas e plano semanal do "Plano Semanal" do café. Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
+- **Preços fora do normal** (checklist e receção de encomendas), comparados com o **último preço** pago (ou o custo médio, se ainda não há preços):
+  - **recusado** (corrigir): 100 € ou mais por unidade, ou 3 vezes o último preço, ou um terço ou menos;
+  - **pede confirmação** (*Está certo* / *Corrigir*): mais de 50% acima do último preço, metade ou menos, ou total da linha de 500 € ou mais;
+  - quando confirmado, **entra sempre no stock e no custo médio**; recusado ou por confirmar, não entra nada.
+  Exemplo de mensagem: "Fiambre (bloco): 800,00 € por kg é demasiado alto. Corrija o valor que pagou." Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). O gerente pode corrigir o último preço em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se).
+- **Início**: cartões com altura própria e no máximo 5 linhas (*Ver todos*). Gerente: **Hoje** (pratos, sopas e "todos os dias"), **Por encomendar**, **A chegar** (encomendado, com os dias de entrega do fornecedor), **Stock baixo**, **Prazo ultrapassado** (uma linha por produto com o botão *Perda*) e **Ajustar doses**.
+- **Plano da semana em agenda**: abre só para ver (7 colunas no computador; no telemóvel um dia de cada vez, com Seg…Dom e hoje escolhido). Cada dia tem **Pratos / Sopas / Todos os dias** (o tipo escolhe-se na receita). *Editar plano* abre os campos.
+- **Notificações**: as mensagens de sucesso aparecem no canto e desaparecem sozinhas (~5 s); os erros ficam até se fecharem.
+- **Dados de demonstração**: receitas e plano semanal do "Plano Semanal" do café. Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Acompanhamentos de todos os dias: arroz branco (2 kg), batata frita (2 pacotes, ~2,5 kg) e salada (estimativa, rever). Os panados não são acompanhamento: são um prato feito todos os dias (12 doses, ~3 kg), por isso aparecem em Pratos. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
 
 ## O que o protótipo faz (percurso de demonstração)
 
@@ -117,11 +142,11 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 2. **Stock** — produtos, entradas/saídas/perdas, mínimos com alerta, prazo "dura N dias" (bolos, pão) contado desde a última entrega, histórico de movimentos.
 3. **Planeamento** — receitas com ingredientes, plano semanal, comparação com o stock e **lista de compras automática**.
 4. **Encomendas** — o gerente decide as quantidades; o responsável pelas compras contacta o fornecedor e marca "encomendado" / "chegou" (o stock atualiza-se).
-5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** (mais/menos vendidos, esgotados, sobras em excesso, tendência, dia da semana).
-6. **Épocas festivas** — comprado/vendido/sobras por ano, comparação entre anos e **quantidade sugerida** para o ano seguinte.
+5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** em 3 separadores: Vendas (mais/menos vendidos, esgotam, sobram, evolução por semana / dia da semana / mês), Pratos e lucro, Custos (inclui o consumo por semana).
+6. **Épocas festivas** — um cartão por produto (ex.: "Ano Novo 2027 — Bolo-rei: encomendar 7, +1 que em 2025") com o histórico numa linha e o porquê no (i); marcar e **Criar encomendas** cria-as pendentes.
 7. **Administração** (gerente) — contas (repor palavra-passe, desbloquear) e registo de auditoria.
 8. **Assistente** — guia passo a passo (receitas e plano, produtos, encomendas, resumo do dia), sem IA.
-9. Extras: fornecedores, exportação para Excel (CSV), lista de compras em PDF e texto para WhatsApp, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
+9. Extras: fornecedores, lista de compras em PDF e texto para WhatsApp, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
 
 ## Testes e evidências
 
@@ -246,7 +271,7 @@ docs/            segurança e redes (com diagrama), comparação de utilizadores
 ## Limitações conhecidas
 
 Ver [docs/limitacoes-e-proximos-passos.md](docs/limitacoes-e-proximos-passos.md). Em resumo: o HTTPS usa certificado autoassinado
-(ver docs/seguranca-e-redes.md), não há modo offline, e as funcionalidades extra (comparação de preços
+(ver docs/seguranca-e-redes.md), sem rede só funciona a checklist de compras, e as funcionalidades extra (comparação de preços
 entre supermercados, jornais/revistas VASP, tarefas e calendário) ainda não estão implementadas.
 
 Os dados, nomes de fornecedores e palavras-passe do `.env.example` são **fictícios e só para demonstração**.

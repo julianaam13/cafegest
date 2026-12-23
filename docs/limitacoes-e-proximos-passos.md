@@ -14,7 +14,7 @@
 
 - **HTTP em localhost por omissão** — só serve este computador. Para a rede do café há o modo HTTPS (CA local ou domínio), ver README.
 - **Sem 2FA** — foi retirado para simplificar o acesso; as proteções de acesso são palavra-passe com hash, bloqueio da conta após falhas e limite de pedidos. Pode voltar a ser acrescentado.
-- **Sem modo offline** com sincronização (ver `seguranca-e-redes.md` §5.1).
+- **Sem rede só funciona a checklist de compras** (com sincronização sem duplicados); as restantes páginas precisam de ligação (ver `seguranca-e-redes.md` §5.1).
 - **Terminar sessão não invalida o token** (JWT sem estado): continua válido até expirar (2 h). Mitigação existente:
   contas desativadas são recusadas de imediato. Melhoria: lista de tokens revogados.
 - **Token em `sessionStorage`:** um XSS conseguiria lê-lo. Mitigado por React + CSP; alternativa: cookie `HttpOnly`.
@@ -36,6 +36,8 @@ Comparação de preços entre supermercados e histórico de preços · controlo 
 tarefas e calendário · contagem de inventário guiada · notificações por email · leitura de código de barras · modo
 offline no telemóvel · vários estabelecimentos. A arquitetura (rotas por módulo, `permissions.js`, tabelas independentes)
 permite acrescentá-las módulo a módulo.
-- **Offline limitado à checklist:** abre sem rede só se a aplicação já estava aberta/instalada e o endereço é HTTPS de confiança; a sessão tem de existir antes de ficar sem rede. Não há sincronização offline das restantes páginas.
+- **Offline limitado à checklist:** abre sem rede só se a aplicação já estava aberta/instalada e o endereço é HTTPS de confiança. Com a *checklist sem login neste telemóvel* (só o gestor de stock) abre mesmo depois de fechar a app; sem isso, a sessão tem de existir antes de ficar sem rede. Não há sincronização offline das restantes páginas.
+- **Checklist sem login:** quem tiver o telemóvel desbloqueado vê a lista e regista compras até o gerente terminar o acesso (ou 30 dias). O gerente só vê o efeito de "terminar" quando o telemóvel volta a contactar o servidor.
+- **Pendentes de confirmar com o café:** filetes/iscas, cortes de carne, frango, amêijoas, tostas/sandes, prato do dia com ou sem sopa, sabores de Compal, unidades de encomenda (alheira, cerveja), mínimos, composição da salada (hoje é uma estimativa "rever") e tamanhos das embalagens.
 - **Acesso de fora pelo Tailscale:** cada telemóvel precisa da app Tailscale instalada e ligada. Sem Internet no telemóvel, só se vê a lista guardada e as compras sincronizam depois. Não foi testado aqui com uma conta Tailscale real (só a aplicação, em localhost).
-- **A fila offline usa `localStorage`** (produto, quantidade e preço; sem palavras-passe nem tokens).
+- **A fila offline usa `localStorage`** (produto, quantidade e preço; sem palavras-passe). O token da checklist sem login também fica em `localStorage` (só dá acesso à checklist e é revogável).

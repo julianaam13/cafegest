@@ -58,6 +58,26 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
 | Telemóvel sem Tailscale (ou no Wi-Fi do café) tenta `http://IP-do-PC:8080` | segurança | não liga (porta só em localhost) | manual |
 | Dispositivo removido na consola do Tailscale | segurança | deixa de chegar à aplicação | manual |
 | Contrato OpenAPI válido e coerente com as rotas | normal | cada caminho existe; os protegidos dão 401 sem credenciais | `backend/test/openapi.test.js` |
+
+## Ronda 3: permissões do stock, preços, checklist sem login, plano em agenda
+
+| Caso | Tipo | Esperado | Onde está a evidência |
+|---|---|---|---|
+| Stock tenta encomendas, vendas, fornecedores (escrita), estatísticas, épocas, chaves | segurança | 403; o menu não mostra essas páginas | `backend/test/stockrole.test.js`, E2E |
+| Stock edita produto de encomenda / associa a fornecedor de encomenda | segurança | 403 "só o gerente" | `stockrole.test.js`, E2E |
+| Stock regista perda num produto de encomenda | normal | aceite | `stockrole.test.js`, E2E |
+| Alertas do stock | normal | só produtos de compra, sem encomendas | `stockrole.test.js` |
+| Preço 800 €/kg | limite | recusado: "800,00 € por kg é demasiado alto. Corrija o valor que pagou." | `pricing.test.js`, `purchases.test.js`, `frontend/test/priceCheck.test.js` |
+| Preço 3x / ⅓ do último | limite | recusado, nada gravado | `pricing.test.js`, `purchases.test.js`, E2E |
+| Preço +50% / metade do último, ou total ≥ 500 € | limite | pede "Está certo"; sem confirmar não entra no stock nem no custo | `purchases.test.js`, E2E |
+| Preço confirmado | normal | entra no stock e no custo médio | `purchases.test.js`, E2E |
+| Servidor devolve compra por rever (telemóvel sem último preço) | falha | sai da fila, aparece em "Preços para rever" | `frontend/test/offlineQueue.test.js`, E2E |
+| Ativar checklist sem login | normal | token só uma vez; na BD só o hash; gerente não pode ativar | `backend/test/device.test.js`, E2E |
+| Fechar e abrir a app (com e sem rede) | normal | abre direto na checklist com "Entrar"; compras sem rede sincronizam | E2E |
+| Token do telemóvel noutras rotas | segurança | 403 | `device.test.js`, E2E |
+| Gerente termina o telemóvel | segurança | 401 no próximo contacto; a app apaga o token e as listas | `device.test.js`, E2E |
+| Plano: agenda só de ver, 3 blocos; telemóvel um dia de cada vez | normal | sem campos até "Editar plano"; abre em hoje | E2E |
+| Notificação de sucesso | normal | desaparece sozinha ao fim de ~5 s | E2E |
 | Fila offline sobrevive a recarregar e a armazenamento corrompido | recuperação | fila intacta / sem erros | `frontend/test/offlineQueue.test.js` |
 
 Executar: `cd backend && npm test` e `cd frontend && npm test`.

@@ -147,9 +147,16 @@ paths:
                       type: object
                       properties:
                         op_id: { type: string }
-                        status: { type: string, enum: [applied, duplicate, error] }
+                        status:
+                          type: string
+                          enum: [applied, duplicate, needs_confirm, rejected, error]
+                          description: >-
+                            needs_confirm = preço fora do normal (mais de 50% acima ou metade do último preço, ou total >= 500 €),
+                            rejected = preço impossível (>= 100 € por unidade, ou 3x / um terço do último preço).
+                            Em ambos a compra NÃO entra no stock e pode ser reenviada com o mesmo op_id
+                            (corrigida, ou com confirm_price = true no caso de needs_confirm). Confirmada, entra sempre no custo médio.
+                        reasons: { type: array, items: { type: string }, example: ['Fiambre (bloco): 800,00 € por kg é demasiado alto. Corrija o valor que pagou.'] }
                         error: { type: string }
-                        warning: { type: string, description: Preço fora do normal; o stock entrou mas o preço não foi usado no custo médio }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '503': { description: Base de dados indisponível; o cliente mantém a fila e tenta mais tarde }
@@ -288,6 +295,85 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: O prato já está nalgum dos dias (lista em details.conflicts) }
+  /auth/device-session:
+    post:
+      tags: [Sessão]
+      summary: Ativar a checklist neste telemóvel sem login (só a conta de stock, com sessão normal)
+      description: >-
+        Devolve o token do telemóvel (cgd_<8 hex>_<64 hex>) uma única vez; na base de dados fica só o hash.
+        Vale SESSION_DAYS_STOCK dias (30 por omissão) e só dá acesso à checklist de compras. O gerente vê e termina em Administração.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device: { type: string, maxLength: 100, example: Checklist no telemóvel de Ana }
+      responses:
+        '201':
+          description: Ativado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  days: { type: integer, example: 30 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Desligado no servidor (SESSION_DAYS_STOCK=0) }
+  /auth/refresh:
+    post:
+      tags: [Sessão]
+      summary: Trocar o token do telemóvel por um acesso de 2 h só à checklist (sem palavra-passe)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '200': { description: '{ token, user, permissions, scope: checklist }' }
+        '401': { description: Token inválido, expirado ou terminado pelo gerente (a app apaga-o) }
+  /auth/device-logout:
+    post:
+      tags: [Sessão]
+      summary: Desativar a checklist sem login neste telemóvel
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: { type: string }
+      responses:
+        '200': { description: Terminado (ou já não existia) }
+  /device-sessions:
+    get:
+      tags: [Administração]
+      summary: Telemóveis com a checklist sem login (só o gerente)
+      responses:
+        '200': { description: Lista, sem nunca incluir o token }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /device-sessions/{id}:
+    delete:
+      tags: [Administração]
+      summary: Terminar a checklist sem login num telemóvel (só o gerente)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Terminada }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Não encontrada ou já terminada }
   /api-keys:
     get:
       tags: [Administração]
