@@ -34,6 +34,7 @@ export default function Assistant() {
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
   const endRef = useRef(null);
+  const logRef = useRef(null);
   const seq = useRef(0);
 
   const say = (content, from = 'bot') => setMsgs((m) => [...m, { id: ++seq.current, from, content }]);
@@ -45,13 +46,14 @@ export default function Assistant() {
   const order = orderFlows(bot);
   const supplier = supplierFlows(bot);
 
-  useEffect(() => { endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' }); }, [msgs, step]);
+  // Só a conversa faz scroll (a página não mexe): desce para a última mensagem
+  useEffect(() => { const el = logRef.current; if (el) el.scrollTo?.({ top: el.scrollHeight, behavior: 'smooth' }); }, [msgs, step]);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const f = params.get('fluxo');
-    if (f === 'receita' && can('recipes:read')) recipeFlow();
+    if (f === 'receita' && can('recipes:write')) recipeFlow();
     else if (f === 'plano' && can('plan:read')) plan.planFlow();
     else if (f === 'doses' && can('plan:write')) plan.suggestionsFlow();
     else start();
@@ -60,11 +62,11 @@ export default function Assistant() {
 
   function start(greeting = 'O que quer fazer?') {
     const options = [
-      can('recipes:read') && [can('recipes:write') ? 'Receitas: ver, criar ou editar' : 'Ver uma receita', recipeFlow],
+      can('recipes:write') && ['Receitas: ver, criar ou editar', recipeFlow],
       can('plan:read') && [can('plan:write') ? 'Planeamento da semana: ver ou alterar' : 'Ver o planeamento da semana', plan.planFlow],
       can('stock:read') && [can('stock:write') ? 'Produtos: ver, criar ou editar' : 'Ver um produto', product.productFlow],
       can('orders:read') && ['Encomendas', order.orderMenu],
-      can('suppliers:read') && [can('suppliers:write') ? 'Fornecedores: ver, criar ou editar' : 'Ver um fornecedor', supplier.supplierFlow],
+      can('suppliers:write') && ['Fornecedores: ver, criar ou editar', supplier.supplierFlow],
       can('stock:read') && ['Ver o que precisa de atenção', attentionFlow],
     ].filter(Boolean);
     say(greeting);
@@ -305,8 +307,12 @@ export default function Assistant() {
     <>
       <PageHead title="Assistente" />
       <div className="chat card">
-        {msgs.map((m) => <div key={m.id} className={`bubble ${m.from}`}>{m.content}</div>)}
-        {busy && <div className="bubble bot muted">…</div>}
+        <div className="chat-log" ref={logRef}>
+          {msgs.map((m) => <div key={m.id} className={`bubble ${m.from}`}>{m.content}</div>)}
+          {busy && <div className="bubble bot muted">…</div>}
+          <div ref={endRef} />
+        </div>
+        <div className="chat-answer">
         {step?.kind === 'choice' && !busy && (
           <div className="chat-options">{step.options.map((o) => <button key={o} className="btn" onClick={() => submitChoice(o)}>{o}</button>)}</div>
         )}
@@ -314,7 +320,7 @@ export default function Assistant() {
           <TextAnswer step={step} onSend={(v) => { say(v, 'user'); setStep(null); step.onAnswer(v); }} onError={(e) => say(e)} onExtra={submitExtra} />
         )}
         {step?.kind === 'custom' && !busy && step.render()}
-        <div ref={endRef} />
+        </div>
       </div>
     </>
   );

@@ -51,6 +51,22 @@ export function Alert({ kind = 'error', children }) {
   return <div className={`alert ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>;
 }
 
+// Mensagem de resultado de uma ação. Sucesso/informação: pequena notificação no canto, que desaparece
+// sozinha ao fim de ~5 s (ou no ✕) e não volta ao mudar de página. Erro: fica no topo até ser fechado.
+export function Notice({ kind = 'info', children, ms = 5000 }) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => { setHidden(false); }, [children]);
+  useEffect(() => {
+    if (!children || kind === 'error') return undefined;
+    const t = setTimeout(() => setHidden(true), ms);
+    return () => clearTimeout(t);
+  }, [children, kind, ms]);
+  if (!children || hidden) return null;
+  const close = <button type="button" className="icon toast-close" aria-label="Fechar" onClick={() => setHidden(true)}>✕</button>;
+  if (kind === 'error') return <div className="alert error closable" role="alert">{children}{close}</div>;
+  return <div className={`toast ${kind}`} role="status">{children}{close}</div>;
+}
+
 export function Modal({ title, onClose, children, wide }) {
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose();
@@ -121,7 +137,7 @@ export const fmtEur = (n) => (n === null || n === undefined || n === '' ? '—' 
 
 export const roleLabel = (role) => (role === 'gerente' ? 'Gerente' : 'Gestor de stock');
 
-export const UNITS = ['un', 'kg', 'g', 'l', 'ml', 'cx', 'pacote', 'saco', 'garrafa', 'lata', 'ramo'];
+export const UNITS = ['un', 'kg', 'g', 'l', 'ml', 'caixa', 'pacote', 'saco', 'garrafa', 'lata', 'ramo'];
 export const DEFAULT_CATEGORIES = ['Mercearia', 'Laticínios', 'Frescos', 'Carnes', 'Charcutaria', 'Bebidas', 'Cafés e bebidas', 'Padaria', 'Pastelaria', 'Congelados', 'Limpeza'];
 export const DEFAULT_SEASONS = ['Natal', 'Ano Novo', 'Páscoa', 'Dia dos Namorados', 'Carnaval', 'Santos Populares', 'Dia de Todos os Santos'];
 

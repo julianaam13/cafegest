@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, DEFAULT_SEASONS, Field, Loading, Modal, PageHead, SelectOther, downloadCsv, useLoad } from '../ui.jsx';
+import { Link } from 'react-router-dom';
+import { Alert, DEFAULT_SEASONS, Field, Loading, Modal, PageHead, SelectOther, useLoad, Notice } from '../ui.jsx';
+import { norm } from '../lib/recipeTools.jsx';
 
 // Épocas festivas: registo (comprado / vendido / sobras) e comparação entre anos.
 // O gerente vê também a quantidade sugerida para o próximo ano.
@@ -10,7 +12,9 @@ export default function Seasonal() {
   const seasons = useLoad(() => get('/seasonal/seasons'));
   const [season, setSeason] = useState('');
   const [msg, setMsg] = useState('');
+  const [kind, setKind] = useState('success');
   const [editing, setEditing] = useState(null);
+  const [showRecords, setShowRecords] = useState(false);
 
   useEffect(() => { if (!season && seasons.data?.length) setSeason(seasons.data[0]); }, [seasons.data, season]);
 
@@ -18,17 +22,11 @@ export default function Seasonal() {
   const overview = useLoad(() => (season && can('seasonal:suggest') ? get(`/seasonal/overview?season=${encodeURIComponent(season)}`) : Promise.resolve(null)), [season]);
 
   const refresh = () => { seasons.reload(); records.reload(); overview.reload(); };
+  const say = (k, t) => { setKind(k); setMsg(t); };
 
   async function remove(r) {
     if (!window.confirm(`Apagar ${r.product_name} (${r.year})?`)) return;
-    try { await del(`/seasonal/${r.id}`); setMsg('Registo apagado.'); refresh(); } catch (e) { setMsg(e.message); }
-  }
-
-  function exportCsv() {
-    downloadCsv(`epoca-${season}.csv`, [
-      ['Época', 'Ano', 'Produto', 'Comprado', 'Vendido', 'Sobras'],
-      ...(records.data || []).map((r) => [r.season, r.year, r.product_name, r.bought, r.sold, r.leftover]),
-    ]);
+    try { await del(`/seasonal/${r.id}`); say('success', 'Registo apagado.'); refresh(); } catch (e) { say('error', e.message); }
   }
 
   const o = overview.data;
@@ -37,45 +35,19 @@ export default function Seasonal() {
       <PageHead title="Épocas festivas">
         {seasons.data?.length > 0 && (
           <select value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Época">
-            {[...new Set([...seasons.data, 'Natal', 'Ano Novo', 'Páscoa'])].map((s) => <option key={s}>{s}</option>)}
+            {[...new Set([...seasons.data, 'Natal', 'Ano Novo', 'Páscoa'])].map((x) => <option key={x}>{x}</option>)}
           </select>
         )}
-        <button className="btn" onClick={exportCsv} disabled={!records.data?.length}>Exportar (Excel)</button>
         <button className="btn primary" onClick={() => setEditing({ season, year: new Date().getFullYear() })}>+ Novo registo</button>
       </PageHead>
-      <Alert kind="info">{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={seasons} />
 
-      {o && o.products.length > 0 && (
-        <section className="card">
-          <h2>Sugestão para {o.season} de {o.target_year}</h2>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Produto</th>{o.years.map((y) => <th key={y} className="num">{y}<br /><small>comp./vend./sobras</small></th>)}<th className="num">Encomendar</th><th>Porquê</th></tr>
-              </thead>
-              <tbody>
-                {o.products.map((p) => (
-                  <tr key={p.product_name}>
-                    <td data-label="Produto"><strong>{p.product_name}</strong></td>
-                    {o.years.map((y) => {
-                      const h = p.history.find((x) => x.year === y);
-                      return <td key={y} data-label={String(y)} className="num">{h ? <>{h.bought} / {h.sold} / {h.leftover}{h.waste_rate >= 20 && <> <Badge kind="orange">{h.waste_rate}%</Badge></>}{h.leftover === 0 && <> <Badge kind="red">esgotou</Badge></>}</> : '—'}</td>;
-                    })}
-                    <td data-label="Encomendar" className="num">
-                      {p.suggestion.suggested === null ? '—' : <><strong>{p.suggestion.suggested}</strong>{p.suggestion.change_vs_last !== 0 && <small className="muted"> ({p.suggestion.change_vs_last > 0 ? '+' : ''}{p.suggestion.change_vs_last} vs {p.suggestion.last_year})</small>}</>}
-                    </td>
-                    <td data-label="Porquê" className="small-text muted">{p.suggestion.explanation}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      {o && o.products.length > 0 && <Suggestions o={o} onDone={(t) => say('success', t)} onError={(t) => say('error', t)} />}
+      {o && o.products.length === 0 && season && <p className="card muted">Ainda não há registos de {season}. Crie o primeiro com "+ Novo registo".</p>}
 
-      <section className="card">
-        <h2>Registos</h2>
+      <details className="card collapsible" open={showRecords} onToggle={(e) => setShowRecords(e.currentTarget.open)}>
+        <summary><h2>Registos</h2> <span className="muted">{records.data?.length ?? 0} de {season}</span></summary>
         <Loading state={records} />
         {records.data && (
           <div className="table-wrap">
@@ -97,10 +69,77 @@ export default function Seasonal() {
             </table>
           </div>
         )}
-      </section>
+      </details>
 
-      {editing && <SeasonalForm record={editing} seasons={seasons.data || []} onClose={() => setEditing(null)} onSaved={(t, s) => { setEditing(null); setMsg(t); if (s) setSeason(s); refresh(); }} />}
+      {editing && <SeasonalForm record={editing} seasons={seasons.data || []} onClose={() => setEditing(null)} onSaved={(t, x) => { setEditing(null); say('success', t); if (x) setSeason(x); refresh(); }} />}
     </>
+  );
+}
+
+// Um cartão por produto: quanto encomendar (editável), comparação com o ano passado e o histórico numa linha.
+// Marcar os cartões e "Criar encomendas" cria encomendas pendentes (com o produto do stock, se houver um igual).
+function Suggestions({ o, onDone, onError }) {
+  const products = useLoad(() => get('/products'));
+  const [qty, setQty] = useState({});
+  const [pick, setPick] = useState({});
+  const [why, setWhy] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setQty(Object.fromEntries(o.products.map((p) => [p.product_name, p.suggestion.suggested ?? ''])));
+    setPick(Object.fromEntries(o.products.filter((p) => p.suggestion.suggested > 0).map((p) => [p.product_name, true])));
+  }, [o]);
+  const chosen = o.products.filter((p) => pick[p.product_name] && Number(qty[p.product_name]) > 0);
+  const match = (name) => (products.data || []).find((x) => norm(x.name) === norm(name));
+
+  async function create() {
+    if (!chosen.length) return;
+    setBusy(true);
+    try {
+      const items = chosen.map((p) => {
+        const prod = match(p.product_name);
+        return prod
+          ? { product_id: prod.id, qty: Number(qty[p.product_name]), note: `${o.season} ${o.target_year}` }
+          : { item_name: p.product_name, unit: 'un', qty: Number(qty[p.product_name]), note: `${o.season} ${o.target_year}` };
+      });
+      const r = await post('/orders', { items });
+      setPick({});
+      onDone(<>{r.ids.length} encomenda(s) pendente(s) criada(s). <Link to="/encomendas">Ir para encomendas →</Link></>);
+    } catch (e) { onError(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="seasonal">
+      <div className="card-head">
+        <h2>{o.season} {o.target_year}</h2>
+        <button className="btn primary" disabled={!chosen.length || busy} onClick={create}>Criar encomendas ({chosen.length})</button>
+      </div>
+      <div className="season-cards">
+        {o.products.map((p) => {
+          const sg = p.suggestion;
+          const hist = [...p.history].sort((a, b) => b.year - a.year);
+          return (
+            <article key={p.product_name} className={`card season-card ${pick[p.product_name] ? 'on' : ''}`}>
+              <div className="season-top">
+                <label className="check"><input type="checkbox" checked={!!pick[p.product_name]} onChange={(e) => setPick({ ...pick, [p.product_name]: e.target.checked })} aria-label={`Encomendar ${p.product_name}`} /></label>
+                <strong className="season-name">{p.product_name}</strong>
+                <button type="button" className="icon info-btn" aria-label={`Porquê ${sg.suggested ?? ''}`} title="Porquê?" onClick={() => setWhy(why === p.product_name ? null : p.product_name)}>i</button>
+              </div>
+              <div className="season-qty">
+                encomendar <input className="qty" type="number" min="0" value={qty[p.product_name] ?? ''} onChange={(e) => setQty({ ...qty, [p.product_name]: e.target.value })} aria-label={`Quantidade de ${p.product_name}`} />
+                {sg.suggested !== null && sg.change_vs_last !== 0 && <span className="muted"> ({sg.change_vs_last > 0 ? '+' : ''}{sg.change_vs_last} que em {sg.last_year})</span>}
+                {sg.suggested !== null && sg.change_vs_last === 0 && sg.last_year && <span className="muted"> (igual a {sg.last_year})</span>}
+              </div>
+              <div className="season-hist small-text">
+                {hist.map((h, k) => (
+                  <span key={h.year}>{k > 0 && ' · '}<strong>{h.year}</strong>: vendeu {h.sold} de {h.bought} · {h.leftover === 0 ? <span className="text-red">esgotou</span> : `sobrou ${h.leftover}`}</span>
+                ))}
+              </div>
+              {why === p.product_name && <p className="season-why small-text">{sg.explanation}</p>}
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

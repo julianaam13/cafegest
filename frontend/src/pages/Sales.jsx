@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { get, post } from '../api.js';
-import { Alert, Badge, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad } from '../ui.jsx';
+import { Alert, Badge, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad, Notice } from '../ui.jsx';
 
 // Registo diário de vendidos e sobras dos produtos de venda direta (pastelaria, etc.)
 function ProductSales() {
@@ -48,7 +48,7 @@ function ProductSales() {
         <input type="date" value={date} max={todayLocal()} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Data" />
         <button className="btn small" disabled={date >= todayLocal()} onClick={() => setDate(addDays(date, 1))}>Dia seguinte →</button>
       </div>
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={data} />
       {data.data && (
         <form onSubmit={save}>
@@ -115,7 +115,7 @@ function DishSales() {
         <input type="date" value={date} max={todayLocal()} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Data" />
         <button className="btn small" disabled={date >= todayLocal()} onClick={() => setDate(addDays(date, 1))}>Dia seguinte →</button>
       </div>
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={data} />
       {data.data && (
         <form onSubmit={save}>

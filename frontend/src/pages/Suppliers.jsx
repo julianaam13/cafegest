@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, useLoad } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, useLoad, Notice } from '../ui.jsx';
 
 export default function Suppliers() {
   const { can } = useAuth();
@@ -19,7 +19,7 @@ export default function Suppliers() {
       <PageHead title="Fornecedores">
         <button className="btn primary" onClick={() => setEditing({})}>+ Novo fornecedor</button>
       </PageHead>
-      <Alert kind="info">{msg}</Alert>
+      <Notice kind="info">{msg}</Notice>
       <Loading state={list} />
       {list.data && (
         <div className="grid">
