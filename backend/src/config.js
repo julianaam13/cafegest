@@ -23,6 +23,8 @@ export function loadConfig(env = process.env) {
     },
     jwtSecret: env.JWT_SECRET || DEFAULT_JWT_SECRET,
     jwtExpiresIn: env.JWT_EXPIRES_IN || '2h',
+    // Dias que vale a checklist sem login num telemóvel (só stock, só checklist). 0 = desligado.
+    deviceSessionDays: Math.max(0, Math.min(365, Number(env.SESSION_DAYS_STOCK ?? 30) || 0)),
     seedDemo: (env.SEED_DEMO || 'false').toLowerCase() === 'true',
     passwords: {
       gerente: env.GERENTE_PASSWORD || 'gerente123',

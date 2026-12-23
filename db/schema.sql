@@ -70,7 +70,8 @@ CREATE TABLE recipes (
   name         VARCHAR(100) NOT NULL UNIQUE,
   instructions TEXT NULL,
   sale_price   DECIMAL(10,2) NULL,                -- preço de venda de uma dose (EUR)
-  weekly_portions INT UNSIGNED NULL               -- estimativa de pratos por semana (até haver vendas registadas)
+  weekly_portions INT UNSIGNED NULL,              -- estimativa de pratos por semana (até haver vendas registadas)
+  kind         ENUM('prato','sopa','diario') NOT NULL DEFAULT 'prato' -- onde aparece no plano: pratos, sopas ou todos os dias
 ) ENGINE=InnoDB;
 
 -- qty = quantidade do produto necessária por DOSE
@@ -159,6 +160,21 @@ CREATE TABLE api_keys (
   last_used_at DATETIME    NULL,
   revoked_at   DATETIME    NULL,
   CONSTRAINT fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Checklist sem login no telemóvel: só a conta de stock e só para a checklist.
+-- Guarda só o hash do token de renovação; o gerente vê e revoga em Administração.
+CREATE TABLE device_sessions (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id       INT UNSIGNED NOT NULL,
+  token_prefix  CHAR(8)      NOT NULL UNIQUE,
+  token_hash    CHAR(64)     NOT NULL,
+  device        VARCHAR(100) NULL,
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at  DATETIME     NULL,
+  expires_at    DATETIME     NOT NULL,
+  revoked_at    DATETIME     NULL,
+  CONSTRAINT fk_device_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- Compras confirmadas na checklist. O op_id (gerado no telemóvel) impede somar duas vezes ao stock

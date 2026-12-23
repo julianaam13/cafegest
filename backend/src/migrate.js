@@ -23,7 +23,17 @@ const COLUMNS = [
   ['products', 'last_delivery', 'ALTER TABLE products ADD COLUMN last_delivery DATE NULL'],
   // Versões das receitas: os ingredientes valem a partir de uma data (a 1.ª versão vale sempre)
   ['recipe_items', 'valid_from', "ALTER TABLE recipe_items ADD COLUMN valid_from DATE NOT NULL DEFAULT '2000-01-01', DROP PRIMARY KEY, ADD PRIMARY KEY (recipe_id, valid_from, product_id)"],
+  // Onde aparece no plano: pratos, sopas ou "todos os dias" (acompanhamentos diários)
+  ['recipes', 'kind', "ALTER TABLE recipes ADD COLUMN kind ENUM('prato','sopa','diario') NOT NULL DEFAULT 'prato'"],
 ];
+
+// Ao criar a coluna "kind" numa BD que já existe: marca as sopas e os acompanhamentos conhecidos
+const AFTER_COLUMN = {
+  'recipes.kind': [
+    "UPDATE recipes SET kind = 'sopa' WHERE name LIKE 'Sopa%' OR name IN ('Canja', 'Caldo-verde', 'Papas de sarrabulho')",
+    "UPDATE recipes SET kind = 'diario' WHERE name IN ('Acompanhamentos do dia', 'Arroz branco', 'Batata frita', 'Salada')",
+  ],
+};
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS dish_sales (
@@ -37,6 +47,18 @@ const TABLES = [
 ];
 
 TABLES.push(
+  `CREATE TABLE IF NOT EXISTS device_sessions (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id       INT UNSIGNED NOT NULL,
+    token_prefix  CHAR(8)      NOT NULL UNIQUE,
+    token_hash    CHAR(64)     NOT NULL,
+    device        VARCHAR(100) NULL,
+    created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at  DATETIME     NULL,
+    expires_at    DATETIME     NOT NULL,
+    revoked_at    DATETIME     NULL,
+    CONSTRAINT fk_device_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS api_keys (
      id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
      name         VARCHAR(60) NOT NULL,
@@ -78,9 +100,13 @@ export async function migrate(db, logger) {
   for (const [table, column, ddl] of COLUMNS) {
     if (!(await hasColumn(db, table, column))) {
       await db.query(ddl);
+      for (const sql of AFTER_COLUMN[`${table}.${column}`] || []) await db.query(sql);
       logger.info('migration_column_added', { table, column });
     }
   }
+
+  // Unidade "cx" passou a escrever-se "caixa"
+  await db.query("UPDATE products SET unit = 'caixa' WHERE unit = 'cx'");
 
   // Passou a haver só duas contas: gerente e gestor de stock ("stock").
   // A conta partilhada antiga passa a ser o gestor de stock; as contas individuais são removidas.
