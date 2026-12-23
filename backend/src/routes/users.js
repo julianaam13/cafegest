@@ -35,6 +35,8 @@ export default function userRoutes({ db, audit, requirePerm }) {
     if (b.password !== undefined) {
       const password = v.password(b.password, target.username);
       await db.query('UPDATE users SET password_hash = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?', [await bcrypt.hash(password, 10), id]);
+      // Repor a palavra-passe termina as sessões guardadas nos telemóveis dessa conta
+      await db.query('UPDATE device_sessions SET revoked_at = NOW() WHERE user_id = ? AND revoked_at IS NULL', [id]);
       await audit(req, 'repor_password', 'user', id, target.username);
     }
     if (b.unlock === true) {

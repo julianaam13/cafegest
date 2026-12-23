@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { Alert } from '../ui.jsx';
 
-export default function Login() {
-  const { login, notice } = useAuth();
+export default function Login({ onBack }) {
+  const { login, notice, hasDevice, openChecklist } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -40,6 +40,11 @@ export default function Login() {
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
         </label>
         <button className="btn primary big" disabled={busy}>{busy ? 'A entrar…' : 'Entrar'}</button>
+        {hasDevice && (
+          <button type="button" className="btn big login-alt" onClick={() => (onBack ? onBack() : openChecklist({ force: true }))}>
+            Abrir só a checklist (sem palavra-passe)
+          </button>
+        )}
       </form>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { del, get, patch, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, fmtDateTime, roleLabel, useLoad } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, fmtDateTime, roleLabel, useLoad, Notice } from '../ui.jsx';
 
 // Só o gerente: contas de utilizadores e registo de auditoria (quem fez o quê)
 export default function Admin() {
@@ -20,7 +20,7 @@ export default function Admin() {
   return (
     <>
       <PageHead title="Administração" />
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
 
       <section className="card">
         <h2>Utilizadores</h2>
@@ -59,6 +59,7 @@ export default function Admin() {
         )}
       </section>
 
+      <DeviceSessions onChange={() => audit.reload()} />
       <ApiKeys onChange={() => audit.reload()} />
 
       <section className="card">
@@ -165,6 +166,44 @@ function ApiKeys({ onChange }) {
                   <td data-label="Última utilização">{k.last_used_at ? fmtDateTime(k.last_used_at) : 'nunca'}</td>
                   <td data-label="Estado">{k.revoked ? <Badge kind="gray">Revogada</Badge> : <Badge kind="green">Ativa</Badge>}</td>
                   <td className="row-actions">{!k.revoked && <button className="btn small danger" onClick={() => revoke(k)}>Revogar</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Telemóveis com a checklist sem login (conta de stock). Terminar = no próximo contacto a app apaga o acesso.
+function DeviceSessions({ onChange }) {
+  const list = useLoad(() => get('/device-sessions'));
+  const [error, setError] = useState('');
+  async function revoke(d) {
+    if (!window.confirm(`Terminar "${d.device || 'telemóvel'}"? Esse telemóvel deixa de abrir a checklist sem login.`)) return;
+    try { await del(`/device-sessions/${d.id}`); list.reload(); onChange(); } catch (err) { setError(err.message); }
+  }
+  return (
+    <section className="card">
+      <h2>Checklist em telemóveis (sem login)</h2>
+      <p className="muted small-text">Telemóveis onde o gestor de stock ativou a checklist sem palavra-passe. Só dão acesso à checklist de compras, valem 30 dias e pode terminar aqui a qualquer momento.</p>
+      <Alert>{error}</Alert>
+      <Loading state={list} />
+      {list.data && list.data.length === 0 && <p className="muted">Nenhum telemóvel ativado.</p>}
+      {list.data && list.data.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Telemóvel</th><th>Ativado</th><th>Último uso</th><th>Válido até</th><th>Estado</th><th /></tr></thead>
+            <tbody>
+              {list.data.map((d) => (
+                <tr key={d.id} className={d.active ? '' : 'dim'}>
+                  <td data-label="Telemóvel"><strong>{d.device || 'Checklist no telemóvel'}</strong></td>
+                  <td data-label="Ativado">{fmtDateTime(d.created_at)}</td>
+                  <td data-label="Último uso">{d.last_used_at ? fmtDateTime(d.last_used_at) : 'nunca'}</td>
+                  <td data-label="Válido até">{fmtDateTime(d.expires_at)}</td>
+                  <td data-label="Estado">{d.active ? <Badge kind="green">Ativo</Badge> : <Badge kind="gray">{d.revoked_at ? 'Terminado' : 'Expirado'}</Badge>}</td>
+                  <td className="row-actions">{d.active && <button className="btn small danger" onClick={() => revoke(d)}>Terminar</button>}</td>
                 </tr>
               ))}
             </tbody>

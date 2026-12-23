@@ -18,6 +18,7 @@ import salesRoutes from './routes/sales.js';
 import seasonalRoutes from './routes/seasonal.js';
 import dishRoutes from './routes/dishes.js';
 import apiKeyRoutes from './routes/apikeys.js';
+import deviceSessionRoutes from './routes/deviceSessions.js';
 import purchaseRoutes from './routes/purchases.js';
 
 export function createApp({ db, config, logger }) {
@@ -77,6 +78,7 @@ export function createApp({ db, config, logger }) {
   api.use(authenticate);
   api.use(userRoutes(ctx));
   api.use(apiKeyRoutes(ctx));
+  api.use(deviceSessionRoutes(ctx));
   api.use(purchaseRoutes(ctx));
   api.use(productRoutes(ctx));
   api.use(supplierRoutes(ctx));

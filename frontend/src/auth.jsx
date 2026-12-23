@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, failureKind, getToken, setToken, setUnauthorizedHandler } from './api.js';
+import { clearDevice, getDevice, saveDevice } from './lib/deviceSession.js';
+import { clearSnapshots } from './lib/offlineQueue.js';
 
 // Cópia da sessão (utilizador e permissões, sem custos nem palavras-passe) para sobreviver a um F5 sem rede.
 // Vive em sessionStorage, tal como o token: desaparece ao fechar o separador.
@@ -7,27 +9,90 @@ const SESSION_KEY = 'cafegest_sessao';
 const readSession = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return null; } };
 const writeSession = (s) => { try { s ? sessionStorage.setItem(SESSION_KEY, JSON.stringify(s)) : sessionStorage.removeItem(SESSION_KEY); } catch { /* ignora */ } };
 
+// Sessão "só checklist" deste telemóvel (sem palavra-passe). Funciona sem rede com a última lista guardada.
+const CHECKLIST_PERMS = ['shopping:read', 'stock:write'];
+const deviceSession = (d) => ({ user: d.user || { name: 'Gestor de stock', role: 'funcionario' }, permissions: CHECKLIST_PERMS, scope: 'checklist' });
+const REVOKED = 'O acesso à checklist neste telemóvel foi terminado. Inicie sessão com a palavra-passe.';
+
 const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null); // { user, permissions }
-  const [loading, setLoading] = useState(!!getToken());
+  const [session, setSession] = useState(null); // { user, permissions, scope? }
+  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
+  const [hasDevice, setHasDevice] = useState(() => !!getDevice());
+  const [access, setAccess] = useState(0); // muda quando o telemóvel recebe um acesso novo (a checklist recarrega)
+  const sessionRef = useRef(null);
+  sessionRef.current = session;
+
+  const forgetDevice = useCallback(() => {
+    clearDevice();
+    clearSnapshots(window.localStorage);
+    setHasDevice(false);
+  }, []);
+
+  // Abre a checklist do telemóvel (sem palavra-passe). Se houver rede, pede um acesso de 2 h só à checklist.
+  // Um pedido de cada vez, e no máximo um a cada 10 s (vários 401 ao mesmo tempo não fazem vários pedidos).
+  const refreshing = useRef(null);
+  const lastRefresh = useRef(0);
+  const openChecklist = useCallback(async ({ force = false } = {}) => {
+    const d = getDevice();
+    if (!d) return false;
+    if (sessionRef.current?.scope !== 'checklist') { setToken(null); writeSession(null); setSession(deviceSession(d)); }
+    if (refreshing.current) return refreshing.current;
+    if (!force && Date.now() - lastRefresh.current < 10000) return false;
+    lastRefresh.current = Date.now();
+    refreshing.current = (async () => {
+      try {
+        const data = await api('POST', '/auth/refresh', { token: d.token });
+        setToken(data.token);
+        setSession({ user: data.user, permissions: data.permissions, scope: 'checklist' });
+        saveDevice({ ...d, user: data.user });
+        setAccess((n) => n + 1);
+        return true;
+      } catch (e) {
+        if (!failureKind(e)) { // o servidor respondeu "não": foi terminado pelo gerente ou expirou
+          forgetDevice();
+          setToken(null);
+          setSession(null);
+          setNotice(REVOKED);
+        }
+        return false;
+      } finally { refreshing.current = null; }
+    })();
+    return refreshing.current;
+  }, [forgetDevice]);
 
   const logout = useCallback((msg = '') => {
     setToken(null);
     writeSession(null);
+    if (getDevice()) { setSession(null); sessionRef.current = null; openChecklist({ force: true }); return; } // neste telemóvel a checklist continua disponível
     setSession(null);
     setNotice(msg);
-  }, []);
+  }, [openChecklist]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => logout('A sessão expirou. Inicie sessão novamente.'));
-  }, [logout]);
+    setUnauthorizedHandler(() => {
+      // Na checklist do telemóvel, um 401 quer dizer: acesso de 2 h acabou (pede outro) ou foi terminado
+      if (sessionRef.current?.scope === 'checklist' && getDevice()) openChecklist();
+      else logout('A sessão expirou. Inicie sessão novamente.');
+    });
+  }, [logout, openChecklist]);
+
+  // Voltou a rede e a checklist ainda não tem acesso: pede-o agora
+  useEffect(() => {
+    const online = () => { if (sessionRef.current?.scope === 'checklist' && !getToken()) openChecklist({ force: true }); };
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
+  }, [openChecklist]);
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (!getToken()) {
+      if (getDevice()) openChecklist({ force: true }).finally(() => setLoading(false));
+      else setLoading(false);
+      return;
+    }
     api('GET', '/auth/me')
       .then((s) => { writeSession(s); setSession(s); })
       .catch((e) => {
@@ -35,10 +100,12 @@ export function AuthProvider({ children }) {
         // Só uma resposta "não autorizado" do servidor termina a sessão.
         const saved = readSession();
         if (failureKind(e) && saved) setSession(saved);
+        else if (getDevice()) return openChecklist({ force: true });
         else { setToken(null); writeSession(null); }
+        return null;
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [openChecklist]);
 
   const login = useCallback(async (username, password) => {
     const data = await api('POST', '/auth/login', { username, password });
@@ -49,17 +116,39 @@ export function AuthProvider({ children }) {
     setSession(s);
   }, []);
 
+  // Ativar neste telemóvel (precisa da sessão normal da conta de stock)
+  const activateDevice = useCallback(async (device) => {
+    const data = await api('POST', '/auth/device-session', { device });
+    saveDevice({ token: data.token, days: data.days, user: sessionRef.current?.user, since: Date.now() });
+    setHasDevice(true);
+    return data;
+  }, []);
+
+  // Desativar neste telemóvel: termina no servidor (se houver rede) e apaga daqui
+  const deactivateDevice = useCallback(async () => {
+    const d = getDevice();
+    if (d) { try { await api('POST', '/auth/device-logout', { token: d.token }); } catch { /* sem rede: o gerente pode terminar */ } }
+    forgetDevice();
+    if (sessionRef.current?.scope === 'checklist') { setToken(null); setSession(null); }
+  }, [forgetDevice]);
+
   const value = useMemo(() => ({
     user: session?.user || null,
+    checklistOnly: session?.scope === 'checklist',
     can: (perm) => !!session?.permissions?.includes(perm),
     loading,
     notice,
+    hasDevice,
+    access,
     login,
+    openChecklist,
+    activateDevice,
+    deactivateDevice,
     logout: async () => {
-      try { await api('POST', '/auth/logout', {}); } catch { /* sessão já inválida */ }
+      if (session?.scope !== 'checklist') { try { await api('POST', '/auth/logout', {}); } catch { /* sessão já inválida */ } }
       logout();
     },
-  }), [session, loading, notice, login, logout]);
+  }), [session, loading, notice, hasDevice, access, login, logout, openChecklist, activateDevice, deactivateDevice]);
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

@@ -2,17 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { failureKind, get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, PageHead, fmtNum, mondayOf, todayLocal, useStored } from '../ui.jsx';
+import { Alert, Badge, PageHead, fmtEur, fmtNum, mondayOf, todayLocal, useStored, Notice } from '../ui.jsx';
 import { createQueue, loadSnapshot, saveSnapshot } from '../lib/offlineQueue.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
+import { checkPrice } from '../lib/priceCheck.js';
 
 const toNum = (v) => Number(String(v).trim().replace(',', '.'));
 const okQty = (v) => String(v ?? '').trim() !== '' && Number.isFinite(toNum(v)) && toNum(v) > 0;
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-
-// Limites iguais aos do servidor (lib/pricing.js): o servidor volta a verificar
-const PRICE_MAX_UNIT = 500;
-const PRICE_CONFIRM_TOTAL = 500;
 
 // Mensagem para cada tipo de falha (sem rede / servidor em baixo / base de dados em baixo)
 const FAIL_TEXT = {
@@ -27,7 +24,7 @@ const FAIL_TEXT = {
 //  - as compras confirmadas ficam numa fila e sincronizam quando houver ligação;
 //  - cada compra tem um identificador próprio, por isso reenviar não soma duas vezes ao stock.
 export default function Checklist() {
-  const { can } = useAuth();
+  const { can, checklistOnly, access, user } = useAuth();
   const week = mondayOf(todayLocal());
   const queue = useMemo(() => createQueue(window.localStorage), []);
   const [data, setData] = useState(() => loadSnapshot(window.localStorage, week)?.data ?? null);
@@ -39,10 +36,12 @@ export default function Checklist() {
   const [pending, setPending] = useState(() => queue.pending());
   const [failed, setFailed] = useState(() => queue.failed());
   const [msg, setMsg] = useState('');
-  const [warns, setWarns] = useState([]); // avisos de preço antes de confirmar
-  const [serverWarns, setServerWarns] = useState([]);
+  const [warns, setWarns] = useState([]); // avisos de preço antes de confirmar ("Está certo" / "Corrigir")
+  const [rowErr, setRowErr] = useState({}); // product_id -> preço recusado (corrigir)
+  const [review, setReview] = useState(() => queue.review()); // devolvidas pelo servidor: preço por rever
+  const [fixPrice, setFixPrice] = useState({}); // product_id -> preço corrigido
 
-  const refreshQueue = useCallback(() => { setPending(queue.pending()); setFailed(queue.failed()); }, [queue]);
+  const refreshQueue = useCallback(() => { setPending(queue.pending()); setFailed(queue.failed()); setReview(queue.review()); }, [queue]);
 
   const load = useCallback(async () => {
     try {
@@ -63,11 +62,11 @@ export default function Checklist() {
       setMsg(`${r.applied + r.duplicate} compra(s) registada(s) no stock.`);
       await load();
     }
-    if (r.sent && r.warnings?.length) setServerWarns(r.warnings);
     if (!r.sent) setFail(failureKind(r.error) || 'network');
   }, [queue, refreshQueue, load]);
 
-  useEffect(() => { (async () => { await load(); await sync(); })(); }, [load, sync]);
+  // access muda quando o telemóvel recebe um acesso novo (checklist sem login): volta a carregar e sincronizar
+  useEffect(() => { (async () => { await load(); await sync(); })(); }, [load, sync, access]);
   useEffect(() => {
     const online = () => { sync(); load(); };
     window.addEventListener('online', online);
@@ -96,24 +95,33 @@ export default function Checklist() {
     }
     return n;
   });
-  const edit = (l, field, value) => { setWarns([]); setMarks((m) => ({ ...m, [l.key]: { ...m[l.key], [field]: value } })); };
+  const edit = (l, field, value) => {
+    setWarns([]);
+    if (field === 'price') setRowErr((e) => { const n = { ...e }; delete n[l.key]; return n; });
+    setMarks((m) => ({ ...m, [l.key]: { ...m[l.key], [field]: value } }));
+  };
 
+  // force = "Está certo": os preços que pediam confirmação seguem confirmados (e entram no custo médio)
   async function confirm(force = false) {
     const bad = marked.find((l) => !okQty(marks[l.key].qty));
     if (bad) { setError(`Indique a quantidade comprada de ${bad.name}.`); return; }
     setError('');
 
-    // Preços fora do normal: absurdo recusa; total alto pede confirmação (o servidor também verifica)
+    // Preços fora do normal (as mesmas regras do servidor, que volta a verificar):
+    // recusado -> corrigir na linha; fora do normal -> "Está certo" ou "Corrigir"
     const problems = [];
+    const refused = {};
     for (const l of marked) {
       const m = marks[l.key];
       if (String(m.price).trim() === '') continue;
       const price = toNum(m.price);
-      if (!Number.isFinite(price) || price < 0) { setError(`Preço inválido em ${l.name}.`); return; }
-      if (price >= PRICE_MAX_UNIT) { setError(`${l.name}: ${fmtNum(price)} € por ${l.unit} é demasiado alto. Confirme a vírgula.`); return; }
-      const total = price * toBase(toNum(m.qty), m.f);
-      if (total >= PRICE_CONFIRM_TOTAL) problems.push(`${l.name}: total de ${fmtNum(Math.round(total * 100) / 100)} €.`);
+      if (!Number.isFinite(price) || price < 0) { refused[l.key] = 'Preço inválido.'; continue; }
+      const c = checkPrice({ unitPrice: price, qty: toBase(toNum(m.qty), m.f), lastPrice: l.last_price, unit: l.unit, name: l.name });
+      if (c.level === 'refuse') refused[l.key] = c.reasons[0];
+      else if (c.level === 'confirm') problems.push(...c.reasons);
     }
+    setRowErr(refused);
+    if (Object.keys(refused).length) { setWarns([]); setError('Há preços para corrigir (ver a vermelho).'); return; }
     if (problems.length && !force) { setWarns(problems); return; }
 
     for (const l of marked) {
@@ -127,7 +135,23 @@ export default function Checklist() {
     }
     setMarks((m) => { const n = { ...m }; for (const l of marked) delete n[l.key]; return n; });
     refreshQueue();
-    setMsg(''); setWarns([]); setServerWarns([]);
+    setMsg(''); setWarns([]);
+    await sync();
+  }
+
+  // Compras devolvidas pelo servidor (preço fora do normal): "Está certo" ou corrigir o preço e reenviar
+  async function resend(r, { confirmPrice = false } = {}) {
+    const raw = fixPrice[r.product_id];
+    const price = raw === undefined ? r.unit_price : (String(raw).trim() === '' ? null : toNum(raw));
+    if (price !== null && (!Number.isFinite(price) || price < 0)) { setError(`Preço inválido em ${r.name}.`); return; }
+    if (!confirmPrice && price !== null) {
+      const c = checkPrice({ unitPrice: price, qty: r.qty, unit: r.unit, name: r.name, lastPrice: lines.find((l) => l.product_id === r.product_id)?.last_price });
+      if (c.level === 'refuse') { setError(c.reasons[0]); return; }
+    }
+    setError('');
+    queue.add({ product_id: r.product_id, name: r.name, unit: r.unit, qty: r.qty, unit_price: price, confirm_price: confirmPrice });
+    setFixPrice((f) => { const n = { ...f }; delete n[r.product_id]; return n; });
+    refreshQueue();
     await sync();
   }
 
@@ -149,9 +173,27 @@ export default function Checklist() {
       {failText && <Alert kind="info">{failText}</Alert>}
       {pending.length > 0 && <Alert kind="info">{pending.length} compra(s) por sincronizar</Alert>}
       {savedAt && <p className="muted small-text">Lista atualizada às {hhmm(savedAt)}</p>}
-      <Alert kind="success">{msg}</Alert>
+      <Notice kind="success">{msg}</Notice>
       <Alert>{error}</Alert>
-      {serverWarns.map((w) => <Alert key={w.name} kind="info">{w.name}: {w.warning}</Alert>)}
+
+      {review.length > 0 && (
+        <section className="card review-card">
+          <h2>Preços para rever</h2>
+          <p className="muted small-text">Estas compras ainda não entraram no stock. Confirme ou corrija o preço.</p>
+          {review.map((r) => (
+            <div key={r.product_id} className="review-row">
+              <strong>{r.name}</strong> <span className="muted">{fmtQty(r.qty, r.unit)}</span>
+              {r.reasons.map((t) => <div key={t} className={r.level === 'refuse' ? 'text-red' : ''}>{t}</div>)}
+              <div className="check-fields">
+                <label>Preço/{r.unit} <input className="qty" inputMode="decimal" value={fixPrice[r.product_id] ?? fmtNum(r.unit_price)} onChange={(e) => setFixPrice((f) => ({ ...f, [r.product_id]: e.target.value }))} aria-label={`Preço por ${r.unit} de ${r.name}`} /></label>
+                {r.level === 'confirm' && fixPrice[r.product_id] === undefined && <button className="btn" onClick={() => resend(r, { confirmPrice: true })}>Está certo</button>}
+                <button className="btn primary" onClick={() => resend(r)} disabled={fixPrice[r.product_id] === undefined}>Corrigir e enviar</button>
+                <button className="link" onClick={() => { queue.dismissReview(r.product_id); refreshQueue(); }}>Não registar</button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {failed.map((f) => (
         <div key={f.op_id} className="alert error sync-note" role="alert">
@@ -187,15 +229,17 @@ export default function Checklist() {
                   {l.no_order_qty && !inQueue && <Badge kind="gray">sem quantidade definida</Badge>}
                   {inQueue && <Badge kind="blue">Na fila</Badge>}
                 </label>
-                {l.no_order_qty && !inQueue && can('stats:read') && (
+                {l.no_order_qty && !inQueue && !checklistOnly && can('stock:write') && (
                   <small className="muted"><Link to={`/stock?editar=${l.product_id}`} className="row-link">Definir quantidade</Link></small>
                 )}
                 {m && !inQueue && (
                   <div className="check-fields">
                     <label>Comprei <input className="qty" inputMode="decimal" value={m.qty} onChange={(e) => edit(l, 'qty', e.target.value)} aria-label={`Quantidade comprada de ${l.name}`} /> {dispUnit}</label>
-                    <label>Preço/{l.unit} <input className="qty" inputMode="decimal" value={m.price} placeholder="opcional" onChange={(e) => edit(l, 'price', e.target.value)} aria-label={`Preço por ${l.unit} de ${l.name}`} /></label>
+                    <label>Preço/{l.unit} <input className={`qty ${rowErr[l.key] ? 'invalid' : ''}`} inputMode="decimal" value={m.price} placeholder="opcional" onChange={(e) => edit(l, 'price', e.target.value)} aria-label={`Preço por ${l.unit} de ${l.name}`} /></label>
+                    {l.last_price > 0 && <small className="muted">último: {fmtEur(l.last_price)}</small>}
                   </div>
                 )}
+                {m && rowErr[l.key] && <div className="text-red check-err">{rowErr[l.key]}</div>}
               </div>
             );
           })}
@@ -207,18 +251,66 @@ export default function Checklist() {
           {warns.length > 0 && (
             <div className="alert info" role="status">
               {warns.map((w) => <div key={w}>{w}</div>)}
-              <div>Confirma que os preços estão certos?</div>
             </div>
           )}
           {failText && <div className="alert info" role="status">{failText}{pending.length > 0 && ` (${pending.length} por sincronizar)`}</div>}
           <div className="actions">
             {warns.length > 0 && <button className="btn" onClick={() => setWarns([])}>Corrigir</button>}
             <button className="btn primary" onClick={() => confirm(warns.length > 0)} disabled={!marked.length}>
-              {warns.length > 0 ? 'Confirmar mesmo assim' : `Confirmar compras (${marked.length})`}
+              {warns.length > 0 ? 'Está certo' : `Confirmar compras (${marked.length})`}
             </button>
           </div>
         </div>
       )}
+
+      {!checklistOnly && user?.role === 'funcionario' && <DeviceCard />}
     </>
+  );
+}
+
+// "Usar a checklist neste telemóvel sem login": só para a conta de stock, com a sessão normal iniciada.
+function DeviceCard() {
+  const { hasDevice, activateDevice, deactivateDevice } = useAuth();
+  const [name, setName] = useState('');
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState('');
+
+  async function on() {
+    setBusy(true); setErr('');
+    try {
+      const r = await activateDevice(name.trim() ? `Checklist no telemóvel de ${name.trim()}` : 'Checklist no telemóvel');
+      setDone(`Ativado por ${r.days} dias. Ao abrir a app sem sessão, abre logo nesta checklist.`); setOpen(false);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="card device-card">
+      <h2>Checklist neste telemóvel</h2>
+      <Notice kind="success">{done}</Notice>
+      <Alert>{err}</Alert>
+      {hasDevice ? (
+        <>
+          <p>Este telemóvel abre a checklist sem palavra-passe (também sem rede). O resto da app continua a pedir login.</p>
+          <button className="btn" onClick={() => deactivateDevice()}>Desativar neste telemóvel</button>
+        </>
+      ) : open ? (
+        <div className="row-inline">
+          <label className="field">
+            <span>De quem é este telemóvel?</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="ex.: Ana" />
+          </label>
+          <button className="btn primary" disabled={busy} onClick={on}>Ativar</button>
+          <button className="btn" onClick={() => setOpen(false)}>Cancelar</button>
+        </div>
+      ) : (
+        <>
+          <p className="muted">Para ver a lista e registar compras sem iniciar sessão (por exemplo, na loja sem rede).
+            Só a checklist; vale 30 dias e o gerente pode terminar em Administração.</p>
+          <button className="btn" onClick={() => setOpen(true)}>Usar a checklist neste telemóvel sem login</button>
+        </>
+      )}
+    </section>
   );
 }

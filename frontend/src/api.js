@@ -9,7 +9,7 @@ export const setToken = (t) => {
   try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch { /* ignora */ }
 };
 
-// Chamado quando o servidor diz que a sessão expirou
+// Chamado quando o servidor diz que a sessão expirou (ver auth.jsx)
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
@@ -48,7 +48,8 @@ export async function api(method, path, body) {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && getToken() && path !== '/auth/login') onUnauthorized();
+    // 401 fora do login: a sessão acabou (ou, na checklist do telemóvel, o acesso de 2 h acabou / foi terminado)
+    if (res.status === 401 && !['/auth/login', '/auth/refresh', '/auth/device-logout'].includes(path)) onUnauthorized();
     const down = res.status === 502 || res.status === 504;
     throw new ApiError(
       res.status,
