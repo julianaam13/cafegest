@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
-  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, downloadCsv, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, useStored,
+  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, useStored, Notice,
 } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
@@ -20,14 +20,15 @@ const REASONS = {
 export default function Plan() {
   const { can } = useAuth();
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(['semana', 'compras', 'receitas'].includes(params.get('tab')) ? params.get('tab') : 'semana');
+  const tabs = [['semana', 'Plano da semana'], ['compras', 'Lista de compras'], ...(can('recipes:write') ? [['receitas', 'Receitas']] : [])];
+  const [tab, setTab] = useState(tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'semana');
   const [week, setWeek] = useState(mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(params.get('semana') || '') ? params.get('semana') : todayLocal()));
 
   return (
     <>
-      <PageHead title="Planeamento e compras" />
+      <PageHead title={can('plan:write') ? 'Planeamento e compras' : 'Plano e lista de compras'} />
       <div className="tabs" role="tablist">
-        {[['semana', 'Plano da semana'], ['compras', 'Lista de compras'], ['receitas', 'Receitas']].map(([k, t]) => (
+        {tabs.map(([k, t]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
         ))}
       </div>
@@ -38,7 +39,7 @@ export default function Plan() {
           <button className="btn small" onClick={() => setWeek(addDays(week, 7))}>Semana seguinte →</button>
         </div>
       )}
-      {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} />}
+      {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} showItems={!can('plan:write')} />}
       {tab === 'compras' && <Shopping week={week} canOrder={can('orders:create')} />}
       {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} />}
     </>
@@ -48,9 +49,10 @@ export default function Plan() {
 // ---------- Plano da semana ----------
 // Os dias que já passaram ficam só para ver. Antes de gravar, o servidor confirma que o plano
 // não foi alterado entretanto noutro sítio (outro separador, o assistente).
-function WeekPlan({ week, canEdit }) {
-  const plan = useLoad(() => get(`/plans/${week}`), [week]);
+function WeekPlan({ week, canEdit, showItems }) {
+  const plan = useLoad(() => get(`/plans/${week}${showItems ? '?with=items' : ''}`), [week]);
   const recipes = useLoad(() => get('/recipes'));
+  const [editMode, setEditMode] = useState(false); // por omissão: só ver (agenda); "Editar plano" abre os campos
   const [entries, setEntries] = useState([]);
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
@@ -63,6 +65,7 @@ function WeekPlan({ week, canEdit }) {
   const isPast = (day) => dateOf(day) < today;
   const pick = (e) => ({ day_of_week: e.day_of_week, recipe_id: e.recipe_id, portions: e.portions });
   const nameOf = (id) => recipes.data?.find((r) => r.id === id)?.name || '';
+  const kindOf = (id) => recipes.data?.find((r) => r.id === id)?.kind || 'prato';
 
   useEffect(() => {
     if (plan.data) { setEntries(plan.data.entries.map(pick)); setDirty(false); setDup(null); setStale(false); }
@@ -88,7 +91,7 @@ function WeekPlan({ week, canEdit }) {
 
   function discard() {
     setEntries((plan.data?.entries || []).map(pick));
-    setDirty(false); setDup(null);
+    setDirty(false); setDup(null); setEditMode(false);
     setKind('info'); setMsg('Alterações descartadas.');
   }
 
@@ -97,7 +100,7 @@ function WeekPlan({ week, canEdit }) {
     if (entries.some((e) => !e.recipe_id)) { setKind('error'); setMsg('Escolha o prato em todas as refeições (ou remova as que ficaram vazias).'); return; }
     try {
       await put(`/plans/${week}`, { entries, rev: plan.data?.rev });
-      setKind('success'); setMsg('Plano guardado.'); setDirty(false); plan.reload();
+      setKind('success'); setMsg('Plano guardado.'); setDirty(false); setEditMode(false); plan.reload();
     } catch (e) {
       if (e.details?.code === 'PLAN_CHANGED') setStale(true);
       setKind('error'); setMsg(e.message);
@@ -123,6 +126,7 @@ function WeekPlan({ week, canEdit }) {
 
   // Copiar da semana anterior: se já houver pratos, pergunta se os mantém ou se substitui tudo
   async function copyPrevious() {
+    setEditMode(true);
     try {
       const prev = await get(`/plans/${addDays(week, -7)}`);
       if (!prev.entries.length) { setKind('error'); setMsg('A semana anterior não tem plano.'); return; }
@@ -147,14 +151,17 @@ function WeekPlan({ week, canEdit }) {
 
   return (
     <>
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       {stale && (
         <div className="actions">
           <button className="btn" onClick={() => plan.reload()}>Recarregar o plano (perde as alterações por guardar)</button>
         </div>
       )}
       <Loading state={plan} />
-      {plan.data && recipes.data && (
+      {plan.data && recipes.data && !editMode && (
+        <Agenda week={week} today={today} entries={plan.data.entries} kindOf={kindOf} showItems={showItems} />
+      )}
+      {plan.data && recipes.data && editMode && (
         <div className="week-grid">
           {WEEKDAYS.map((name, i) => {
             const day = i + 1;
@@ -202,10 +209,15 @@ function WeekPlan({ week, canEdit }) {
           })}
         </div>
       )}
-      {canEdit && (
+      {canEdit && !editMode && (
+        <div className="actions sticky-actions">
+          <button className="btn primary" onClick={() => setEditMode(true)}>Editar plano</button>
+        </div>
+      )}
+      {canEdit && editMode && (
         <div className="actions sticky-actions">
           <button className="btn" onClick={copyPrevious}>Copiar da semana anterior</button>
-          <button className="btn" disabled={!dirty} onClick={discard}>Descartar alterações</button>
+          <button className="btn" onClick={discard}>{dirty ? 'Descartar alterações' : 'Fechar edição'}</button>
           <button className="btn primary" disabled={!dirty} onClick={save}>Guardar plano</button>
         </div>
       )}
@@ -244,6 +256,60 @@ function WeekPlan({ week, canEdit }) {
           </div>
         </Modal>
       )}
+    </>
+  );
+}
+
+// ---------- Agenda (só ver) ----------
+// Computador: 7 colunas de texto. Telemóvel: um dia de cada vez, com separadores Seg…Dom (abre em hoje).
+// Cada dia: Pratos / Sopas / Todos os dias. showItems: quantidades de cada prato (para quem cozinha).
+const KIND_TITLE = [['prato', 'Pratos'], ['sopa', 'Sopas'], ['diario', 'Todos os dias']];
+const SHORT_DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+function Agenda({ week, today, entries, kindOf, showItems }) {
+  const todayIdx = today >= week && today <= addDays(week, 6) ? Math.round((Date.parse(today) - Date.parse(week)) / 86400000) + 1 : 1;
+  const [day, setDay] = useState(todayIdx);
+  useEffect(() => { setDay(todayIdx); }, [week, todayIdx]);
+  return (
+    <>
+      <div className="day-tabs" role="tablist" aria-label="Dia">
+        {SHORT_DAYS.map((d, i) => (
+          <button key={d} role="tab" aria-selected={day === i + 1} className={`${day === i + 1 ? 'active' : ''} ${addDays(week, i) === today ? 'is-today' : ''}`} onClick={() => setDay(i + 1)}>{d}</button>
+        ))}
+      </div>
+      <div className="agenda">
+        {WEEKDAYS.map((name, i) => {
+          const d = i + 1;
+          const date = addDays(week, i);
+          const list = entries.filter((e) => e.day_of_week === d);
+          return (
+            <section key={d} className={`agenda-day ${date === today ? 'today' : ''} ${date < today ? 'past' : ''} ${day === d ? 'shown' : ''}`}>
+              <h3>{name} <span className="muted">{fmtDate(date).slice(0, 5)}</span>{date === today && <Badge kind="blue">Hoje</Badge>}</h3>
+              {!list.length && <p className="muted">—</p>}
+              {KIND_TITLE.map(([k, title]) => {
+                const ls = list.filter((e) => (e.recipe_kind || kindOf(e.recipe_id)) === k);
+                if (!ls.length) return null;
+                return (
+                  <div key={k} className="agenda-block">
+                    <h4>{title}</h4>
+                    {ls.map((e) => (
+                      <div key={e.id} className="agenda-item">
+                        {showItems && e.items?.length ? (
+                          <details>
+                            <summary>{e.recipe_name}{k !== 'diario' && <span className="muted"> · {e.portions}</span>}</summary>
+                            <ul className="items-list">{e.items.map((it) => <li key={it.product_id}>{it.name} <span className="muted">{fmtQty(it.qty, it.unit)}</span></li>)}</ul>
+                          </details>
+                        ) : (
+                          <>{e.recipe_name}{k !== 'diario' && <span className="muted"> · {e.portions}</span>}</>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -291,7 +357,7 @@ function Shopping({ week, canOrder }) {
 
   // Linhas para o PDF/texto: o que escreveu; se não escreveu nada, as sugestões
   function groups() {
-    const src = lines.map((l) => (isQty(qtys[l.key]) && l.supplier_kind === 'encomenda' ? { ...l, qty: fmtQty(baseQty(l, qtys[l.key]), l.unit), typed: true } : { ...l, qty: fmtQty(l.to_buy, l.unit) }));
+    const src = (canOrder ? lines : buyLines).map((l) => (isQty(qtys[l.key]) && l.supplier_kind === 'encomenda' ? { ...l, qty: fmtQty(baseQty(l, qtys[l.key]), l.unit), typed: true } : { ...l, qty: fmtQty(l.to_buy, l.unit) }));
     const m = new Map();
     for (const l of src) {
       const k = l.supplier_name || 'Sem fornecedor';
@@ -311,13 +377,6 @@ function Shopping({ week, canOrder }) {
       setKind('success'); setMsg('Lista copiada. Cole-a no WhatsApp.');
     } catch { setKind('error'); setMsg('Não foi possível copiar. Use o PDF.'); }
   }
-  function exportCsv() {
-    downloadCsv(`lista-compras-${week}.csv`, [
-      ['Tipo', 'Produto', 'Fornecedor', 'Em stock', 'Necessário para o plano', 'A comprar', 'Unidade'],
-      ...lines.map((i) => [i.supplier_kind === 'encomenda' ? 'Encomenda' : 'Compra', i.name, i.supplier_name || '', i.restock ? LEVEL_LABEL[i.level] : fmtNum(i.stock), i.restock ? '' : fmtNum(i.required), isQty(qtys[i.key]) && i.supplier_kind === 'encomenda' ? fmtNum(baseQty(i, qtys[i.key])) : fmtNum(i.to_buy), i.unit]),
-    ]);
-  }
-
   const noQty = (i) => i.no_order_qty && canOrder && (
     <small className="muted"> <Link to={`/stock?editar=${i.product_id}`} className="row-link">sem quantidade definida: definir</Link></small>
   );
@@ -360,17 +419,17 @@ function Shopping({ week, canOrder }) {
 
   return (
     <>
-      <Alert kind={kind}>{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={list} />
       {d && (
         <>
           {!d.has_plan && <Alert kind="info">Esta semana ainda não tem plano. A lista mostra só os produtos abaixo do mínimo.</Alert>}
-          {d.covered.length > 0 && (
+          {canOrder && d.covered.length > 0 && (
             <Alert kind="info">{d.covered.length} produto(s) já encomendado(s) e fora da lista: {d.covered.map((c) => c.name).join(', ')}. <Link to="/encomendas">Ir para encomendas →</Link></Alert>
           )}
-          {lines.length === 0 && <p className="card">Nada para comprar.</p>}
+          {(canOrder ? lines : buyLines).length === 0 && <p className="card">Nada para comprar.</p>}
 
-          {orderLines.length > 0 && (
+          {canOrder && orderLines.length > 0 && (
             <>
               <div className="split-title"><h2>Encomendas</h2><Badge kind="blue">{orderLines.length}</Badge><Link to="/encomendas" className="row-link">Ir para encomendas →</Link></div>
               {table(orderLines, true)}
@@ -386,7 +445,6 @@ function Shopping({ week, canOrder }) {
             {canOrder && <button className="btn" onClick={useSuggestions} disabled={!orderLines.length}>Usar sugestões</button>}
             <button className="btn" onClick={downloadPdf} disabled={!lines.length}>Descarregar PDF</button>
             <button className="btn" onClick={copyText} disabled={!lines.length}>Copiar como texto</button>
-            <button className="btn" onClick={exportCsv} disabled={!lines.length}>Exportar (Excel)</button>
             {canOrder && <button className="btn primary" onClick={createOrders} disabled={!typed.length}>Encomendar ({typed.length})</button>}
           </div>
         </>
@@ -396,102 +454,113 @@ function Shopping({ week, canOrder }) {
 }
 
 // ---------- Receitas ----------
+// Lista simples: nome · custo por dose · preço · margem. Abrir mostra os ingredientes com quantidade e custo.
+// (O consumo por semana passou para Estatísticas → Custos.)
+export const KIND_LABEL = { prato: 'Prato', sopa: 'Sopa', diario: 'Todos os dias' };
 function Recipes({ canEdit, openId }) {
   const { can } = useAuth();
   const showMoney = can('stats:read');
   const list = useLoad(() => get('/recipes'));
-  const weekly = useLoad(() => get('/recipes/weekly-needs'));
+  const [viewing, setViewing] = useState(null);
   const [editing, setEditing] = useState(null);
   const [msg, setMsg] = useState('');
+  const [kind, setKind] = useState('success');
+  const [filter, setFilter] = useState('');
 
-  async function open(r) {
-    if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: '', weekly_portions: '' });
-    try { setEditing(await get(`/recipes/${r.id}`)); } catch (e) { setMsg(e.message); }
+  async function open(r, edit = false) {
+    if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: '', weekly_portions: '', kind: 'prato' });
+    try {
+      const full = await get(`/recipes/${r.id}`);
+      if (edit) { setViewing(null); setEditing(full); } else setViewing({ ...full, summary: list.data?.find((x) => x.id === r.id) });
+    } catch (e) { setKind('error'); setMsg(e.message); }
   }
   // Vindo do assistente ("Ver na página de receitas"): abre logo essa receita
   useEffect(() => { if (openId) open({ id: openId }); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function remove(r) {
     if (!window.confirm(`Apagar a receita "${r.name}"? Também sai dos planos semanais.`)) return;
-    try { await del(`/recipes/${r.id}`); setMsg('Receita apagada.'); list.reload(); } catch (e) { setMsg(e.message); }
+    try { await del(`/recipes/${r.id}`); setViewing(null); setKind('success'); setMsg('Receita apagada.'); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
   }
 
+  const rows = (list.data || []).filter((r) => !filter || r.kind === filter);
   return (
     <>
       <div className="actions tab-actions">
+        <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Tipo de receita">
+          <option value="">Todas</option>
+          <option value="prato">Pratos</option><option value="sopa">Sopas</option><option value="diario">Todos os dias</option>
+        </select>
         {canEdit && <button className="btn primary" onClick={() => open({})}>+ Nova receita</button>}
         {canEdit && <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>}
       </div>
-      <Alert kind="info">{msg}</Alert>
+      <Notice kind={kind}>{msg}</Notice>
       <Loading state={list} />
       {list.data && (
         <div className="table-wrap">
-          <table>
-            <thead><tr><th>Receita</th><th className="num">Ingredientes</th>{showMoney && <><th className="num">Preço</th><th className="num">Custo/dose</th><th className="num">Margem</th><th className="num">Pratos/semana</th></>}<th /></tr></thead>
+          <table className="recipes-table">
+            <thead><tr><th>Receita</th>{showMoney && <><th className="num">Custo/dose</th><th className="num">Preço</th><th className="num">Margem</th></>}</tr></thead>
             <tbody>
-              {list.data.length === 0 && <tr><td colSpan={showMoney ? 7 : 3} className="muted">Ainda não há receitas.</td></tr>}
-              {list.data.map((r) => (
-                <tr key={r.id}>
-                  <td data-label="Receita"><strong>{r.name}</strong></td>
-                  <td data-label="Ingredientes" className="num">{r.n_items}</td>
-                  {showMoney && <>
-                    <td data-label="Preço" className="num">{fmtEur(r.sale_price)}</td>
-                    <td data-label="Custo/dose" className="num">{fmtEur(r.cost_per_dish)}{r.missing_costs > 0 && <span className="muted" title="Faltam custos de alguns ingredientes"> *</span>}</td>
-                    <td data-label="Margem" className="num">{r.margin == null ? '—' : `${fmtNum(r.margin)}%`}</td>
-                    <td data-label="Pratos/semana" className="num">{weeklyOf(weekly.data, r.id)}</td>
-                  </>}
-                  <td className="row-actions">
-                    <button className="btn small" onClick={() => open(r)}>{canEdit ? 'Editar' : 'Ver'}</button>
-                    {canEdit && <button className="btn small danger" onClick={() => remove(r)}>Apagar</button>}
+              {rows.length === 0 && <tr><td colSpan={showMoney ? 4 : 1} className="muted">Ainda não há receitas.</td></tr>}
+              {rows.map((r) => (
+                <tr key={r.id} className="clickable" onClick={() => open(r)}>
+                  <td data-label="Receita">
+                    <button type="button" className="link row-title" onClick={(e) => { e.stopPropagation(); open(r); }}>{r.name}</button>
+                    {r.kind !== 'prato' && <small className="muted"> · {KIND_LABEL[r.kind]}</small>}
                   </td>
+                  {showMoney && <>
+                    <td data-label="Custo/dose" className="num">{fmtEur(r.cost_per_dish)}{r.missing_costs > 0 && <span className="muted" title="Faltam custos de alguns ingredientes"> *</span>}</td>
+                    <td data-label="Preço" className="num">{fmtEur(r.sale_price)}</td>
+                    <td data-label="Margem" className="num">{r.margin == null ? '—' : `${fmtNum(r.margin)}%`}</td>
+                  </>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <WeeklyNeeds state={weekly} showMoney={showMoney} />
-      {editing && <RecipeForm recipe={editing} canEdit={canEdit} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); setMsg(t); list.reload(); }} />}
+      {showMoney && list.data?.some((r) => r.missing_costs > 0) && <p className="muted small-text">* faltam custos de alguns ingredientes.</p>}
+      {viewing && <RecipeView recipe={viewing} canEdit={canEdit} showMoney={showMoney} onClose={() => setViewing(null)} onEdit={() => open(viewing, true)} onDelete={() => remove(viewing)} />}
+      {editing && <RecipeForm recipe={editing} canEdit={canEdit} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); setKind('success'); setMsg(t); list.reload(); }} />}
     </>
   );
 }
 
-const weeklyOf = (d, id) => { const x = d?.recipes?.find((q) => q.recipe_id === id); return x ? `${fmtNum(x.portions)}${x.source === 'estimativa' ? ' (est.)' : ''}` : '—'; };
-
-// Ingredientes que costumam ser precisos por semana. Usa a média das vendas reais de pratos (últimas 4 semanas);
-// enquanto não houver vendas registadas, usa a estimativa de pratos por semana de cada receita.
-function WeeklyNeeds({ state, showMoney }) {
-  const d = state.data;
-  if (!d || d.totals.length === 0) return null;
+// Ver uma receita: ingredientes de uma dose com quantidade e custo (quantidade x custo médio)
+function RecipeView({ recipe, canEdit, showMoney, onClose, onEdit, onDelete }) {
+  const s = recipe.summary || {};
+  const total = recipe.items.reduce((t, i) => t + (i.cost || 0), 0);
   return (
-    <section className="card" style={{ marginTop: '1.5rem' }}>
-      <h2>Ingredientes por semana</h2>
+    <Modal title={recipe.name} onClose={onClose} wide>
+      <p className="muted">{KIND_LABEL[recipe.kind || 'prato']}{recipe.instructions ? ` · ${recipe.instructions}` : ''}</p>
+      {showMoney && (
+        <div className="recipe-stats">
+          <div><small className="muted">Custo por dose</small><strong>{fmtEur(s.cost_per_dish ?? total)}</strong></div>
+          <div><small className="muted">Preço</small><strong>{fmtEur(recipe.sale_price)}</strong></div>
+          <div><small className="muted">Margem</small><strong>{s.margin == null ? '—' : `${fmtNum(s.margin)}%`}</strong></div>
+        </div>
+      )}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Ingrediente</th><th className="num">Por semana</th><th className="num">Em stock</th><th className="num">Falta</th>{showMoney && <th className="num">Custo/semana</th>}</tr></thead>
+          <thead><tr><th>Ingrediente (1 dose)</th><th className="num">Quantidade</th>{showMoney && <th className="num">Custo</th>}</tr></thead>
           <tbody>
-            {d.totals.map((t) => (
-              <tr key={t.product_id}>
-                <td data-label="Ingrediente">{t.name}</td>
-                <td data-label="Por semana" className="num">{fmtNum(t.per_week)} {t.unit}</td>
-                <td data-label="Em stock" className="num">{fmtNum(t.stock)} {t.unit}</td>
-                <td data-label="Falta" className="num">{t.missing > 0 ? <Badge kind="red">{fmtNum(t.missing)} {t.unit}</Badge> : <span className="muted">—</span>}</td>
-                {showMoney && <td data-label="Custo/semana" className="num">{fmtEur(t.week_cost)}</td>}
+            {recipe.items.length === 0 && <tr><td colSpan="3" className="muted">Sem ingredientes.</td></tr>}
+            {recipe.items.map((i) => (
+              <tr key={i.product_id}>
+                <td data-label="Ingrediente">{i.name}</td>
+                <td data-label="Quantidade" className="num">{fmtQty(i.qty, i.unit)}</td>
+                {showMoney && <td data-label="Custo" className="num">{i.cost == null ? <span className="muted">sem custo</span> : fmtEur(i.cost)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <h3>Por prato</h3>
-      {d.recipes.map((r) => (
-        <details key={r.recipe_id} className="weekly-recipe">
-          <summary><strong>{r.name}</strong> <span className="muted">{fmtNum(r.portions)} pratos/semana ({r.source === 'vendas' ? `média das vendas, ${d.weeks} semanas` : 'estimativa'})</span></summary>
-          <ul className="list">
-            {r.items.map((i) => <li key={i.product_id}><span>{i.name}</span><span className="muted">{fmtNum(i.per_dose)} {i.unit} por dose, {fmtNum(i.per_week)} {i.unit} por semana</span></li>)}
-          </ul>
-        </details>
-      ))}
-    </section>
+      {recipe.scheduled?.length > 0 && <p className="muted small-text">Alteração marcada a partir de {recipe.scheduled.map((x) => fmtDate(x.valid_from)).join(', ')}.</p>}
+      <div className="modal-foot">
+        {canEdit && <button className="btn danger" onClick={onDelete}>Apagar</button>}
+        <button className="btn" onClick={onClose}>Fechar</button>
+        {canEdit && <button className="btn primary" onClick={onEdit}>Editar</button>}
+      </div>
+    </Modal>
   );
 }
 
@@ -505,6 +574,7 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   useEffect(() => { if (prods.data) setProducts(prods.data); }, [prods.data]);
   const [price, setPrice] = useState(recipe.sale_price ?? '');
   const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
+  const [rkind, setRkind] = useState(recipe.kind || 'prato');
   const [name, setName] = useState(recipe.name);
   const [instructions, setInstructions] = useState(recipe.instructions || '');
   const [doses, setDoses] = useState('1');
@@ -551,7 +621,7 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
     if (b.error) { setError(b.error); return; }
     const de = daysError(days);
     if (de) { setError(de); return; }
-    const body = { name, instructions: instructions || null, items: b.items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst };
+    const body = { name, instructions: instructions || null, items: b.items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst, kind: rkind };
     setBusy(true);
     try {
       if (recipe.id) {
@@ -597,7 +667,14 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
     <Modal title={title} onClose={onClose} wide>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
-        <Field label="Nome"><input value={name} onChange={(e) => setName(e.target.value)} required disabled={!canEdit} /></Field>
+        <div className="row2">
+          <Field label="Nome"><input value={name} onChange={(e) => setName(e.target.value)} required disabled={!canEdit} /></Field>
+          <Field label="Aparece no plano em">
+            <select value={rkind} onChange={(e) => setRkind(e.target.value)} disabled={!canEdit}>
+              <option value="prato">Pratos</option><option value="sopa">Sopas</option><option value="diario">Todos os dias (acompanhamento)</option>
+            </select>
+          </Field>
+        </div>
         {can('stats:read') && (
           <div className="row2">
             <Field label="Preço de venda (€)"><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} disabled={!canEdit} placeholder="Ex.: 8,50" /></Field>

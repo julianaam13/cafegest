@@ -10,6 +10,9 @@ import { BASE_DATE, currentItems, groupVersions, impactOf, versionAt } from '../
 // Receitas/pratos: cada receita tem ingredientes com a quantidade necessária por dose.
 // Os ingredientes têm versões (valid_from): uma alteração pode começar hoje ou numa data futura,
 // e os dias que já passaram mantêm a receita que se usou.
+// Onde a receita aparece no plano: pratos, sopas ou "todos os dias" (acompanhamentos diários)
+export const KINDS = ['prato', 'sopa', 'diario'];
+
 export default function recipeRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
   const today = () => todayStr(config.timezone);
@@ -35,7 +38,8 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     const items = parseItems(b.items);
     const price = b.sale_price === undefined || b.sale_price === null || b.sale_price === '' ? null : v.quantity(b.sale_price, 'preço de venda', { allowZero: true, max: 10000 });
     const weekly = b.weekly_portions === undefined || b.weekly_portions === null || b.weekly_portions === '' ? null : v.integer(b.weekly_portions, 'pratos por semana', { min: 0, max: 100000 });
-    return { name, instructions, items, price, weekly };
+    const kind = b.kind === undefined || b.kind === null || b.kind === '' ? 'prato' : v.oneOf(b.kind, KINDS, 'tipo');
+    return { name, instructions, items, price, weekly, kind };
   }
 
   async function writeItems(q, recipeId, items, validFrom = BASE_DATE) {
@@ -52,7 +56,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
 
   r.get('/recipes', requirePerm('recipes:read'), ah(async (req, res) => {
     const rows = await db.query(
-      'SELECT r.id, r.name, r.instructions, r.sale_price, r.weekly_portions FROM recipes r ORDER BY r.name',
+      'SELECT r.id, r.name, r.instructions, r.sale_price, r.weekly_portions, r.kind FROM recipes r ORDER BY r.name',
     );
     const items = await itemsToday();
     const count = new Map();
@@ -144,17 +148,21 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
 
   r.get('/recipes/:id', requirePerm('recipes:read'), ah(async (req, res) => {
     const id = v.id(req.params.id);
-    const rows = await db.query('SELECT id, name, instructions, sale_price, weekly_portions FROM recipes WHERE id = ?', [id]);
+    const rows = await db.query('SELECT id, name, instructions, sale_price, weekly_portions, kind FROM recipes WHERE id = ?', [id]);
     if (!rows.length) throw notFound('Receita não encontrada');
     const all = await db.query(
-      `SELECT ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit
+      `SELECT ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit, p.unit_cost
          FROM recipe_items ri JOIN products p ON p.id = ri.product_id
         WHERE ri.recipe_id = ? ORDER BY p.name`,
       [id],
     );
     const versions = groupVersions(all).get(id) || [];
     const t = today();
-    const clean = (list) => list.map(({ recipe_id, valid_from, ...i }) => i);
+    // custo de cada ingrediente (quantidade x custo médio): só para quem vê custos
+    const showCost = can(req.user.role, 'costs:read');
+    const clean = (list) => list.map(({ recipe_id, valid_from, unit_cost, ...i }) => (showCost
+      ? { ...i, unit_cost: unit_cost == null ? null : Number(unit_cost), cost: unit_cost == null ? null : Math.round(Number(i.qty) * Number(unit_cost) * 10000) / 10000 }
+      : i));
     const current = versionAt(versions, t);
     const rec = { ...rows[0], sale_price: rows[0].sale_price === null ? null : Number(rows[0].sale_price) };
     if (!can(req.user.role, 'stats:read')) delete rec.sale_price;
@@ -169,7 +177,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
   r.post('/recipes', requirePerm('recipes:write'), ah(async (req, res) => {
     const rec = parseBody(req.body || {});
     const id = await db.tx(async (q) => {
-      const ins = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions) VALUES (?, ?, ?, ?)', [rec.name, rec.instructions, rec.price, rec.weekly]);
+      const ins = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions, kind) VALUES (?, ?, ?, ?, ?)', [rec.name, rec.instructions, rec.price, rec.weekly, rec.kind]);
       await writeItems(q, ins.insertId, rec.items);
       return ins.insertId;
     });
@@ -188,7 +196,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     const from = body.valid_from ? v.date(body.valid_from, 'data de início') : t;
     if (from < t) throw new HttpError(400, 'A alteração não pode começar num dia que já passou');
     await db.tx(async (q) => {
-      const upd = await q('UPDATE recipes SET name = ?, instructions = ?, sale_price = ?, weekly_portions = ? WHERE id = ?', [rec.name, rec.instructions, rec.price, rec.weekly, id]);
+      const upd = await q('UPDATE recipes SET name = ?, instructions = ?, sale_price = ?, weekly_portions = ?, kind = ? WHERE id = ?', [rec.name, rec.instructions, rec.price, rec.weekly, rec.kind, id]);
       if (upd.affectedRows === 0) {
         const exists = await q('SELECT id FROM recipes WHERE id = ?', [id]);
         if (!exists.length) throw notFound('Receita não encontrada');

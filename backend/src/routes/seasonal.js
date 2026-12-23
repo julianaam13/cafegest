@@ -86,7 +86,10 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
       [season],
     );
     const maxYear = rows.reduce((m, x) => Math.max(m, Number(x.year)), 0);
-    const targetYear = req.query.target_year ? v.integer(req.query.target_year, 'ano alvo', { min: 2000, max: 2100 }) : (maxYear || new Date().getFullYear()) + 1;
+    // Ano a preparar: a próxima vez que a época acontece (o Ano Novo de dezembro já é o do ano seguinte)
+    const now = new Date();
+    const upcoming = now.getFullYear() + (season === 'Ano Novo' && now.getMonth() === 11 ? 1 : 0);
+    const targetYear = req.query.target_year ? v.integer(req.query.target_year, 'ano alvo', { min: 2000, max: 2100 }) : Math.max((maxYear || 0) + 1, upcoming);
 
     const byProduct = new Map();
     for (const x of rows) {

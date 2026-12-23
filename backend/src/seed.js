@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { todayStr } from './lib/http.js';
 import { mondayOf } from './lib/logic.js';
-import { DAILY, PLAN, PRODUCTS, RECIPES, SUPPLIERS, recipeDays } from './demoData.js';
+import { DAILY, EVERY_DAY, PLAN, PRODUCTS, RECIPES, SUPPLIERS, kindOf, recipeDays } from './demoData.js';
 
 // Utilizadores e dados de demonstração. É idempotente: só insere o que ainda não existe.
 
@@ -108,8 +108,8 @@ async function seedDemoData(db, config, logger) {
     // Receitas (quantidades por dose). As de terça a sábado são estimativas: ficam marcadas "rever".
     const rid = {};
     for (const [name, price, weekly, review, items] of RECIPES) {
-      const r = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions) VALUES (?, ?, ?, ?)',
-        [name, review ? 'Quantidades estimadas: rever' : null, price, weekly]);
+      const r = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions, kind) VALUES (?, ?, ?, ?, ?)',
+        [name, review ? 'Quantidades estimadas: rever' : null, price, weekly, kindOf(name)]);
       rid[name] = r.insertId;
       for (const [prod, qty] of items) {
         await q('INSERT INTO recipe_items (recipe_id, product_id, qty) VALUES (?, ?, ?)', [r.insertId, pid[prod], qty]);
@@ -120,7 +120,7 @@ async function seedDemoData(db, config, logger) {
     const week = mondayOf(today);
     const plan = await q('INSERT INTO meal_plans (week_start) VALUES (?)', [week]);
     for (const [day, list] of Object.entries(PLAN)) {
-      for (const [rec, portions] of [...list, [DAILY, 1]]) {
+      for (const [rec, portions] of [...list, ...EVERY_DAY, ...DAILY.map((d) => [d, 1])]) {
         await q('INSERT INTO meal_plan_entries (plan_id, day_of_week, recipe_id, portions) VALUES (?, ?, ?, ?)', [plan.insertId, Number(day), rid[rec], portions]);
       }
     }
@@ -132,7 +132,6 @@ async function seedDemoData(db, config, logger) {
       ['Pastel de nata', 60, 1.0],
       ['Croissant', 25, 0.8],
       ['Bola de Berlim', 15, 1.6],
-      ['Bolo de arroz', 20, 1.15],
       ['Pão', 90, 1.1],
       ['Compal Tutti Frutti', 18, 1.0],
     ];
@@ -181,13 +180,13 @@ async function seedDemoData(db, config, logger) {
     // Histórico de preços do Fiambre: serve para ver o aviso de preço fora do normal (ex.: receber a 30 €/kg)
     for (const price of [7.8, 8, 8.2]) {
       await q("INSERT INTO price_log (product_id, source, ref, qty, unit_price, qty_before, cost_before, username) VALUES (?, 'compra', ?, 2, ?, 1, 8, 'sistema')",
-        [pid['Fiambre'], `demo-${price}`, price]);
+        [pid['Fiambre (bloco)'], `demo-${price}`, price]);
     }
 
     // Uma encomenda pendente de exemplo
     await q(
-      "INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES ('Fiambre', ?, 3, 'kg', ?, 'pendente', 'Stock abaixo do mínimo', 'gerente')",
-      [pid['Fiambre'], sup.Talho],
+      "INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES ('Fiambre (bloco)', ?, 3, 'kg', ?, 'pendente', 'Stock abaixo do mínimo', 'gerente')",
+      [pid['Fiambre (bloco)'], sup.Talho],
     );
   });
   logger.info('seed_demo_done', {});

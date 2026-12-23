@@ -33,7 +33,6 @@ export const PRODUCTS = [
   ['Leite', 'Laticínios', 'l', 30, 20, SUP, 0.85, { order: 24 }],
   ['Manteiga', 'Laticínios', 'kg', 2, 1.5, SUP, 9.5, { order: 2 }],
   ['Queijo fatiado', 'Laticínios', 'kg', 1.2, 1, SUP, 9, { order: 2 }],
-  ['Natas', 'Laticínios', 'l', 1, 1, SUP, 3.2, { order: 2 }],
   ['Ovos', 'Laticínios', 'un', 60, 30, SUP, 0.25, { order: 60 }],
   // Frescos (legumes e peixe)
   ['Tomate', 'Frescos', 'kg', 3, 2, SUP, 1.9, { order: 5 }],
@@ -51,7 +50,7 @@ export const PRODUCTS = [
   ['Bacalhau', 'Frescos', 'kg', 1, 0.5, SUP, 11, { order: 3 }],
   ['Amêijoas', 'Frescos', 'kg', 1, 0.5, SUP, 14, { order: 3 }],
   // Talho
-  ['Fiambre', 'Charcutaria', 'kg', 0.8, 1, TAL, 8, { order: 3 }],
+  ['Fiambre (bloco)', 'Charcutaria', 'kg', 0.8, 1, TAL, 8, { order: 3 }],
   ['Frango', 'Carnes', 'kg', 36, 3, TAL, 5.2, { order: 15 }],
   ['Filetes', 'Carnes', 'kg', 2, 1, TAL, 7.5, { order: 4 }],
   ['Costela de porco', 'Carnes', 'kg', 12.5, 3, TAL, 5.9, { order: 12 }],
@@ -67,17 +66,15 @@ export const PRODUCTS = [
   ['Tripas', 'Carnes', 'kg', 2, 1, TAL, 4.5, { order: 5 }],
   ['Peru', 'Carnes', 'kg', 6.5, 2, TAL, 6.9, { order: 7 }],
   // Padaria e pastelaria
-  ['Pão de forma', 'Padaria', 'un', 6, 4, 'Padaria', 0.2, { order: 10, shelf: 4, ago: 1 }],
+  ['Pão de forma', 'Padaria', 'un', 6, 4, 'Padaria', 0.2, { order: 10 }],
   ['Pão', 'Padaria', 'un', 40, 30, 'Padaria', 0.18, { sale: true, order: 80, shelf: 1, ago: 0 }],
   ['Pastel de nata', 'Pastelaria', 'un', 30, 20, 'Pastelaria', 0.45, { sale: true, order: 60, shelf: 2, ago: 1 }],
   ['Croissant', 'Pastelaria', 'un', 20, 15, 'Pastelaria', 0.4, { sale: true, order: 30, shelf: 2, ago: 1 }],
-  ['Bola de Berlim', 'Pastelaria', 'un', 10, 8, 'Pastelaria', 0.5, { sale: true, order: 20, shelf: 2, ago: 2 }],
-  ['Bolo de arroz', 'Pastelaria', 'un', 15, 10, 'Pastelaria', 0.4, { sale: true, order: 25, shelf: 2, ago: 3 }],
+  ['Bola de Berlim', 'Pastelaria', 'un', 10, 8, 'Pastelaria', 0.5, { sale: true, order: 20, shelf: 2, ago: 6 }],
   // Bebidas
   ['Café em grão', 'Bebidas', 'kg', 10, 4, 'Bebidas', 14, { order: 10 }],
-  ['Sumo de laranja', 'Bebidas', 'l', 6, 5, 'Bebidas', 2.4, { order: 10 }],
   ['Compal Tutti Frutti', 'Bebidas', 'un', 24, 12, 'Bebidas', 0.7, { sale: true, order: 48 }],
-  ['Cerveja', 'Bebidas', 'cx', 3, 2, 'Bebidas', 11, { order: 2 }],
+  ['Cerveja', 'Bebidas', 'caixa', 3, 2, 'Bebidas', 11, { order: 2 }],
 ];
 
 // Receitas: [nome, preço de venda, pratos/semana (estimativa), rever, [[produto, quantidade por dose], ...]]
@@ -89,15 +86,20 @@ export const RECIPES = [
   ['Costela assada no forno', 9, 30, false, [['Costela de porco', 0.4], ['Batata', 0.167]]],
   ['Sopa de legumes', 2, 40, false, [['Couve-coração', 0.025], ['Cenoura', 0.01], ['Nabos', 0.01], ['Cebola', 0.0075], ['Batata', 0.05]]],
   ['Sopa de nabos', 2, 40, false, [['Nabos', 0.025], ['Feijão', 0.0125], ['Batata', 0.05], ['Grelos', 0.025]]],
-  // 1 dose = 1 dia: arroz 2 kg, batata frita 2,5 kg, panados 3 kg (do PDF)
-  ['Acompanhamentos do dia', null, null, false, [['Arroz', 2], ['Batata frita', 2.5], ['Panados', 3]]],
+  // Acompanhamentos de todos os dias (1 dose = 1 dia), do PDF: arroz branco 2 kg, batata frita 2 pacotes (~2,5 kg).
+  // A salada é uma estimativa (rever) até se saber a composição.
+  ['Arroz branco', null, null, false, [['Arroz', 2]]],
+  ['Batata frita', null, null, false, [['Batata frita', 2.5]]],
+  ['Salada', null, null, true, [['Alface', 3], ['Tomate', 1], ['Cebola', 0.3]]],
+  // Panados: não é acompanhamento, é um prato feito todos os dias (12 por dia, ~3 kg -> 0,25 kg por dose)
+  ['Panados', null, null, false, [['Panados', 0.25]]],
   // terça a sábado: estimativas (rever)
   ['Feijoada à transmontana', 8.5, 25, true, [['Feijão', 0.1], ['Chouriça', 0.05], ['Carne de porco', 0.1], ['Couve', 0.04]]],
   ['Frango no forno', 7.5, 25, true, [['Frango', 0.35], ['Batata', 0.2], ['Cebola', 0.03]]],
   ['Costeletas à salsicheiro', 8, 20, true, [['Costeletas', 0.25], ['Chouriça', 0.03], ['Batata', 0.2]]],
   ['Canja', 2, 30, true, [['Frango', 0.05], ['Arroz', 0.02], ['Cebola', 0.01]]],
   ['Lombo no forno', 8.5, 25, true, [['Lombo de porco', 0.25], ['Batata', 0.2]]],
-  ['Alheiras', 7.5, 20, true, [['Alheiras', 1], ['Ovos', 1]]],
+  ['Alheiras', 7.5, 20, true, [['Alheiras', 1]]],
   ['Carapau com arroz de feijão', 8, 20, true, [['Carapau', 0.25], ['Arroz', 0.08], ['Feijão', 0.04]]],
   ['Fígado de cebolada com batata cozida', 8, 20, true, [['Fígado', 0.2], ['Cebola', 0.1], ['Batata', 0.2]]],
   ['Rancho', 8.5, 25, true, [['Carne de vaca', 0.1], ['Grão-de-bico', 0.05], ['Massa esparguete', 0.05], ['Chouriça', 0.03]]],
@@ -111,11 +113,19 @@ export const RECIPES = [
   ['Frango na brasa', 8, 30, true, [['Frango', 0.5]]],
   ['Carne à alentejana', 9, 25, true, [['Carne de porco', 0.15], ['Amêijoas', 0.12], ['Batata', 0.2], ['Cebola', 0.04], ['Azeite', 0.02]]],
   // lanches (fora do plano de almoços)
-  ['Tosta mista', 3.2, 60, false, [['Pão de forma', 2], ['Queijo fatiado', 0.03], ['Fiambre', 0.03], ['Manteiga', 0.01]]],
+  ['Tosta mista', 3.2, 60, false, [['Pão de forma', 2], ['Queijo fatiado', 0.03], ['Fiambre (bloco)', 0.03], ['Manteiga', 0.01]]],
   ['Sandes de atum', 3.5, 40, false, [['Pão', 1], ['Atum em lata', 0.5], ['Alface', 0.1], ['Tomate', 0.04]]],
 ];
 
-// Plano semanal: dia (1 = segunda) -> [[receita, doses]]. "Acompanhamentos do dia" entra todos os dias.
+// Tipo de cada receita no plano: prato (por omissão), sopa ou "todos os dias" (acompanhamentos diários)
+export const SOUPS = ['Sopa de legumes', 'Sopa de nabos', 'Canja', 'Caldo-verde', 'Papas de sarrabulho'];
+export const DAILY = ['Arroz branco', 'Batata frita', 'Salada'];
+// Pratos que entram no plano todos os dias (segunda a sábado), com as doses de cada dia
+export const EVERY_DAY = [['Panados', 12]];
+export const kindOf = (name) => (SOUPS.includes(name) ? 'sopa' : DAILY.includes(name) ? 'diario' : 'prato');
+
+// Plano semanal: dia (1 = segunda) -> [[receita, doses]]. Os acompanhamentos (DAILY) entram com 1 dose por dia
+// e os pratos de todos os dias (EVERY_DAY) com as suas doses.
 export const PLAN = {
   1: [['Filetes com arroz à primavera', 20], ['Iscas com arroz', 20], ['Massa à lavrador', 20], ['Costela assada no forno', 30], ['Sopa de legumes', 40], ['Sopa de nabos', 40]],
   2: [['Feijoada à transmontana', 25], ['Frango no forno', 25], ['Costeletas à salsicheiro', 20], ['Sopa de legumes', 40], ['Canja', 30]],
@@ -124,7 +134,6 @@ export const PLAN = {
   5: [['Tripas', 20], ['Frango estufado com esparguete', 25], ['Peru no forno', 20], ['Carne guisada', 20], ['Caldo-verde', 40], ['Sopa de legumes', 40]],
   6: [['Cozido à portuguesa', 30], ['Frango na brasa', 30], ['Carne à alentejana', 25], ['Sopa de legumes', 40]],
 };
-export const DAILY = 'Acompanhamentos do dia';
 
 // Pratos vendidos por dia da semana (para o histórico de pratos): receita -> dias em que se vende
 export function recipeDays() {
@@ -139,6 +148,7 @@ export function weeklyNeed() {
   const need = new Map();
   const add = (name, doses) => { for (const [p, q] of rec.get(name)[4]) need.set(p, (need.get(p) || 0) + q * doses); };
   for (const list of Object.values(PLAN)) for (const [name, doses] of list) add(name, doses);
-  add(DAILY, 6);
+  for (const name of DAILY) add(name, 6);
+  for (const [name, doses] of EVERY_DAY) add(name, doses * 6);
   return need;
 }

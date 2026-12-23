@@ -6,6 +6,7 @@ import { HttpError } from '../lib/errors.js';
 import { computeLevelRestock, computeShoppingPlan, mondayOf } from '../lib/logic.js';
 import { addDays, entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
 import { WEEKS_BACK, suggestDoses } from '../lib/doseSuggestions.js';
+import { can } from '../permissions.js';
 
 const fmtDay = (d) => d.split('-').reverse().slice(0, 2).join('/');
 
@@ -30,7 +31,7 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
 
   async function weekEntries(q, week) {
     return q(
-      `SELECT e.id, e.day_of_week, e.recipe_id, r.name AS recipe_name, e.portions
+      `SELECT e.id, e.day_of_week, e.recipe_id, r.name AS recipe_name, r.kind AS recipe_kind, e.portions
          FROM meal_plans p
          JOIN meal_plan_entries e ON e.plan_id = p.id
          JOIN recipes r ON r.id = e.recipe_id
@@ -72,7 +73,20 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
   r.get('/plans/:week', requirePerm('plan:read'), ah(async (req, res) => {
     const week = weekParam(req.params.week);
     const entries = await weekEntries((sql, p) => db.query(sql, p), week);
-    res.json({ week_start: week, today: today(), rev: planRev(entries), entries });
+    const out = { week_start: week, today: today(), rev: planRev(entries), entries };
+    // ?with=items: quantidades de cada prato já multiplicadas pelas doses (para quem cozinha);
+    // cada dia usa a versão da receita em vigor nesse dia
+    if (req.query.with === 'items' && entries.length) {
+      const versions = groupVersions(await db.query(
+        `SELECT ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit
+           FROM recipe_items ri JOIN products p ON p.id = ri.product_id ORDER BY p.name`,
+      ));
+      out.entries = entries.map((e) => {
+        const ver = versionAt(versions.get(e.recipe_id), entryDate(week, e.day_of_week));
+        return { ...e, items: (ver?.items || []).map((i) => ({ product_id: i.product_id, name: i.name, unit: i.unit, qty: Math.round(Number(i.qty) * e.portions * 1000) / 1000 })) };
+      });
+    }
+    res.json(out);
   }));
 
   // Substitui todas as refeições da semana
@@ -208,7 +222,7 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
     }
     const products = await db.query(
       `SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind,
-              p.track_mode, p.stock_level, p.order_qty
+              p.track_mode, p.stock_level, p.order_qty, p.unit_cost
          FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`,
     );
     // O que já está encomendado e ainda não chegou conta como stock a caminho
@@ -219,6 +233,19 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
     const incoming = Object.fromEntries(open.map((o) => [o.product_id, Number(o.qty)]));
     const { items, covered } = computeShoppingPlan({ entries, recipeItems, products, incoming });
     const restock = computeLevelRestock({ products, incoming });
+    // Último preço pago (ou custo médio) de cada produto: a checklist usa-o para avisar de preços fora do normal,
+    // mesmo sem rede. Só para quem pode ver custos.
+    if (can(req.user.role, 'costs:read')) {
+      const last = await db.query(
+        `SELECT pl.product_id, pl.unit_price FROM price_log pl
+           JOIN (SELECT product_id, MAX(id) AS id FROM price_log GROUP BY product_id) m ON m.id = pl.id`,
+      );
+      const lastBy = new Map(last.map((x) => [x.product_id, Number(x.unit_price)]));
+      const costBy = new Map(products.map((x) => [x.id, x.unit_cost == null ? null : Number(x.unit_cost)]));
+      for (const list of [items, covered, restock]) {
+        for (const it of list) it.last_price = lastBy.get(it.product_id) ?? costBy.get(it.product_id) ?? null;
+      }
+    }
     res.json({ week_start: week, has_plan: entries.length > 0, items, covered, restock });
   }));
 
