@@ -105,8 +105,8 @@ export function orderFlows(bot) {
       } catch (e) {
         if (e.details?.code === 'PRICE_CONFIRM') {
           say(e.message);
-          return ask({ kind: 'choice', options: ['Confirmar mesmo assim', 'Corrigir o preço', 'Cancelar'], onAnswer: (l) => {
-            if (l === 'Confirmar mesmo assim') return send(price, true);
+          return ask({ kind: 'choice', options: ['Está certo', 'Corrigir o preço', 'Cancelar'], onAnswer: (l) => {
+            if (l === 'Está certo') return send(price, true);
             if (l === 'Corrigir o preço') return askPrice();
             return actions(o);
           } });

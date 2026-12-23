@@ -1,32 +1,34 @@
 import { HttpError } from './lib/errors.js';
 
 // Controlo de acesso por perfil (RBAC). Princípio do menor privilégio:
-// o gestor de stock (perfil 'funcionario') trabalha em stock/compras/vendas; o gerente decide, analisa e administra.
+// o gestor de stock (perfil 'funcionario') compra no supermercado, regista o stock e vê o plano;
+// o gerente encomenda aos fornecedores, planeia, vende, analisa e administra.
 
 const G = ['gerente'];
 const ALL = ['gerente', 'funcionario'];
 
 export const PERMISSIONS = {
   'stock:read': ALL,
-  'stock:write': ALL,
+  'stock:write': ALL, // o stock só edita produtos de compra (supermercado): ver products.js
   'stock:adjust': G, // acertar inventário
   'stock:delete': G,
-  'suppliers:read': ALL,
-  'suppliers:write': ALL,
+  'costs:read': ALL, // custo médio e último preço dos produtos (quem compra escreve o preço)
+  'suppliers:read': ALL, // nomes, para escolher o fornecedor de um produto de compra
+  'suppliers:write': G,
   'suppliers:delete': G,
-  'recipes:read': ALL,
+  'recipes:read': ALL, // para ver as quantidades do plano (a página de receitas é do gerente)
   'recipes:write': G,
-  'plan:read': ALL,
+  'plan:read': ALL, // o stock (que também cozinha) vê o plano, sem o alterar
   'plan:write': G,
   'shopping:read': ALL,
-  'orders:read': ALL,
-  'orders:create': G, // o gerente decide o que encomendar
-  'orders:update': ALL, // o responsável pelas compras executa a encomenda
-  'sales:read': ALL,
-  'sales:write': ALL,
-  'stats:read': G, // estatísticas e custos: só o gerente
-  'seasonal:read': ALL,
-  'seasonal:write': ALL,
+  'orders:read': G,
+  'orders:create': G, // o gerente decide e trata das encomendas
+  'orders:update': G,
+  'sales:read': G,
+  'sales:write': G,
+  'stats:read': G, // estatísticas, lucro e margens: só o gerente
+  'seasonal:read': G,
+  'seasonal:write': G,
   'seasonal:delete': G,
   'seasonal:suggest': G,
   'users:manage': G,

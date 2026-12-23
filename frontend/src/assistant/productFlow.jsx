@@ -45,8 +45,17 @@ export function productFlows(bot) {
         <Link to={`/stock?produto=${encodeURIComponent(p.name)}`}>Ver no stock →</Link>
       </>);
       if (!write()) return again('Mais alguma coisa?', [['Ver outro produto', productFlow]]);
+      // O stock regista movimentos em todos os produtos, mas só muda os dados dos produtos de compra
+      const edit = can('orders:create') || (p.supplier_kind || 'compra') === 'compra';
       const opts = [
         ...(p.track_mode !== 'nivel' ? [['Registar entrada, saída ou perda', () => movement(p)]] : []),
+        ...(edit ? [] : [['Ver outro produto', productFlow], ['Fazer outra coisa', () => bot.start()]]),
+      ];
+      if (!edit) {
+        say('Este produto é de encomenda: os dados (mínimo, fornecedor, prazo) muda o gerente.');
+        return ask({ kind: 'choice', options: opts.map((o) => o[0]), onAnswer: (l) => opts.find((o) => o[0] === l)[1]() });
+      }
+      opts.splice(opts.length, 0,
         ...(p.track_mode !== 'nivel' ? [['Mudar a quantidade mínima', () => editNumber(p, 'min_qty', 'Nova quantidade mínima', true)]] : []),
         ['Mudar a quantidade habitual de encomenda', () => editNumber(p, 'order_qty', 'Quantidade habitual de encomenda', false, true)],
         ['Mudar o fornecedor', () => editSupplier(p)],
@@ -55,7 +64,7 @@ export function productFlows(bot) {
         ['Mudar o nome', () => editName(p)],
         ['Ver outro produto', productFlow],
         ['Fazer outra coisa', () => bot.start()],
-      ];
+      );
       say('O que quer fazer?');
       return ask({ kind: 'choice', options: opts.map((o) => o[0]), onAnswer: (l) => opts.find((o) => o[0] === l)[1]() });
     });
@@ -81,7 +90,7 @@ export function productFlows(bot) {
 
   function editSupplier(p) {
     guard(async () => {
-      const sups = await get('/suppliers');
+      const sups = (await get('/suppliers')).filter((s) => can('orders:create') || s.kind === 'compra');
       h.pick('Qual é o fornecedor?', sups, (s) => `${s.name} (${s.kind === 'compra' ? 'compra' : 'encomenda'})`,
         (s) => h.confirm(`${p.name}: fornecedor passa a ${s.name}.`, () => saveProduct(p, { supplier_id: s.id }, 'Guardado.'), () => showProduct(p.id)),
         [['Sem fornecedor', () => saveProduct(p, { supplier_id: null }, 'Fornecedor retirado.')], ['Voltar', () => showProduct(p.id)]]);

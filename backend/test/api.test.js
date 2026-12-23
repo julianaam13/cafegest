@@ -163,7 +163,7 @@ test('quantidade válida com vírgula decimal é aceite e guardada com o utiliza
 });
 
 test('vendas: data futura e sobras inválidas são recusadas', async () => {
-  const t = fun();
+  const t = ger();
   const r1 = await app.call('POST', '/sales/bulk', { token: t, body: { sale_date: '2999-01-01', rows: [{ product_id: 1, qty_sold: 1 }] } });
   assert.equal(r1.status, 400);
   const r2 = await app.call('POST', '/sales/bulk', { token: t, body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: -1 }] } });
@@ -174,10 +174,10 @@ test('vendas: data futura e sobras inválidas são recusadas', async () => {
 
 test('sazonais: vendido + sobras não pode exceder o comprado', async () => {
   const body = { season: 'Natal', year: 2025, product_name: 'Bolo-rei', bought: 10, sold: 9, leftover: 3 };
-  const r = await app.call('POST', '/seasonal', { token: fun(), body });
+  const r = await app.call('POST', '/seasonal', { token: ger(), body });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /não pode ser maior que o comprado/);
-  assert.equal((await app.call('POST', '/seasonal', { token: fun(), body: { ...body, sold: 8, leftover: 2 } })).status, 201);
+  assert.equal((await app.call('POST', '/seasonal', { token: ger(), body: { ...body, sold: 8, leftover: 2 } })).status, 201);
 });
 
 test('SQL injection: texto malicioso é tratado como dados (parâmetros), nunca como SQL', async () => {
@@ -225,12 +225,12 @@ test('nível: o gestor de stock pode marcar há/pouco/acabou; valor inválido é
 
 // ---------- Vendas: recebido ----------
 test('vendas: o "recebido" é opcional e validado', async () => {
-  const ok = await app.call('POST', '/sales/bulk', { token: fun(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_leftover: 2, qty_received: 20 }, { product_id: 2, qty_sold: 1, qty_received: '' }] } });
+  const ok = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_leftover: 2, qty_received: 20 }, { product_id: 2, qty_sold: 1, qty_received: '' }] } });
   assert.equal(ok.status, 201);
   const ins = app.db.calls.filter((c) => c.sql.startsWith('INSERT INTO sales')).slice(-2);
   assert.equal(ins[0].params[4], 20);
   assert.equal(ins[1].params[4], null);
-  const bad = await app.call('POST', '/sales/bulk', { token: fun(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_received: -3 }] } });
+  const bad = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_received: -3 }] } });
   assert.equal(bad.status, 400);
 });
 

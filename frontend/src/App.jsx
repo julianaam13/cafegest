@@ -23,7 +23,7 @@ const NAV = [
   ['/planeamento', 'Planeamento e compras', 'plan:read'],
   ['/compras', 'Checklist de compras', 'shopping:read'],
   ['/encomendas', 'Encomendas', 'orders:read'],
-  ['/fornecedores', 'Fornecedores', 'suppliers:read'],
+  ['/fornecedores', 'Fornecedores', 'suppliers:write'],
   ['/vendas', 'Vendas', 'sales:read'],
   ['/estatisticas', 'Estatísticas', 'stats:read'],
   ['/sazonais', 'Épocas festivas', 'seasonal:read'],
@@ -32,13 +32,31 @@ const NAV = [
 const ADMIN = ['/administracao', 'Administração', 'users:manage']; // fica sozinho, no fundo da coluna
 
 export default function App() {
-  const { user, can, loading, logout } = useAuth();
+  const { user, can, loading, logout, checklistOnly } = useAuth();
   const [open, setOpen] = useState(false);
+  const [wantLogin, setWantLogin] = useState(false);
 
   if (loading) return <p className="center muted">A carregar…</p>;
   if (!user) return <Login />;
 
-  const links = NAV.filter(([, , perm]) => !perm || can(perm));
+  // Telemóvel com a checklist sem login: abre direto na checklist; "Entrar" leva ao login para o resto
+  if (checklistOnly) {
+    if (wantLogin) return <Login onBack={() => setWantLogin(false)} />;
+    return (
+      <div className="shell checklist-only">
+        <header className="topbar">
+          <strong className="brand">CafeGest</strong>
+          <span className="spacer" />
+          <span className="who">{user.name} <small>(só checklist)</small></span>
+          <button className="btn small" onClick={() => setWantLogin(true)}>Entrar</button>
+        </header>
+        <main className="content"><div className="content-inner"><Checklist /></div></main>
+      </div>
+    );
+  }
+
+  const links = NAV.filter(([, , perm]) => !perm || can(perm))
+    .map(([to, label, perm]) => [to, to === '/planeamento' && !can('plan:write') ? 'Plano e lista de compras' : label, perm]);
   const showAdmin = can(ADMIN[2]);
   return (
     <div className="shell">
@@ -66,11 +84,11 @@ export default function App() {
           <Route path="/stock" element={<Stock />} />
           <Route path="/planeamento" element={<Plan />} />
           <Route path="/compras" element={<Checklist />} />
-          <Route path="/encomendas" element={<Orders />} />
-          <Route path="/fornecedores" element={<Suppliers />} />
-          <Route path="/vendas" element={<Sales />} />
+          <Route path="/encomendas" element={can('orders:read') ? <Orders /> : <Navigate to="/" replace />} />
+          <Route path="/fornecedores" element={can('suppliers:write') ? <Suppliers /> : <Navigate to="/" replace />} />
+          <Route path="/vendas" element={can('sales:read') ? <Sales /> : <Navigate to="/" replace />} />
           <Route path="/estatisticas" element={can('stats:read') ? <Stats /> : <Navigate to="/" replace />} />
-          <Route path="/sazonais" element={<Seasonal />} />
+          <Route path="/sazonais" element={can('seasonal:read') ? <Seasonal /> : <Navigate to="/" replace />} />
           <Route path="/administracao" element={can('users:manage') ? <Admin /> : <Navigate to="/" replace />} />
           <Route path="/assistente" element={<Assistant />} />
           <Route path="/conta" element={<Account />} />

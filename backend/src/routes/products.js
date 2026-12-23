@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
-import { notFound, forbidden } from '../lib/errors.js';
+import { HttpError, notFound, forbidden } from '../lib/errors.js';
 import { isLowStock, LEVELS, MOVEMENT_TYPES, shelfStatus } from '../lib/logic.js';
 import { weightedAvgCost } from '../lib/costs.js';
 import { applyStockMovement } from '../lib/stock.js';
@@ -9,7 +9,7 @@ import { can } from '../permissions.js';
 import { PRICE_MAX_UNIT } from '../lib/pricing.js';
 
 const PRODUCT_COLS = `p.id, p.name, p.category, p.unit, p.qty, p.min_qty, p.expiry_date, p.for_sale,
-       p.track_mode, p.stock_level, p.order_qty, p.unit_cost, p.shelf_days, p.last_delivery, p.supplier_id, s.name AS supplier_name`;
+       p.track_mode, p.stock_level, p.order_qty, p.unit_cost, p.shelf_days, p.last_delivery, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind`;
 
 const LOW_SQL = "((p.track_mode = 'quantidade' AND p.qty < p.min_qty) OR (p.track_mode = 'nivel' AND p.stock_level <> 'ok'))";
 
@@ -23,14 +23,32 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     low: isLowStock(p),
     shelf: shelfStatus(p.last_delivery, p.shelf_days, today(), p.qty),
   });
-  // Custos só para quem pode ver estatísticas (o gerente)
+  // Custo médio: gerente e stock (quem compra escreve o preço pago)
   const view = (req) => (p) => {
     const d = decorate(p);
-    if (!can(req.user.role, 'stats:read')) delete d.unit_cost;
+    if (!can(req.user.role, 'costs:read')) delete d.unit_cost;
     else d.unit_cost = d.unit_cost === null || d.unit_cost === undefined ? null : Number(d.unit_cost);
     return d;
   };
   const shelfOf = (b) => (b.shelf_days === undefined || b.shelf_days === null || b.shelf_days === '' ? null : v.integer(b.shelf_days, 'dura (dias)', { min: 1, max: 365 }));
+  // O stock só mexe nos dados de produtos de compra (supermercado); os de encomenda (talho, padaria...)
+  // são do gerente. Entradas, saídas e perdas pode registar em todos.
+  const isManager = (req) => can(req.user.role, 'orders:create');
+  async function supplierKind(q, supplierId) {
+    if (!supplierId) return 'compra';
+    const r2 = await q('SELECT kind FROM suppliers WHERE id = ?', [supplierId]);
+    if (!r2.length) throw new HttpError(400, 'Fornecedor não encontrado');
+    return r2[0].kind || 'encomenda';
+  }
+  async function assertCanEdit(req, q, { productId = null, supplierId = null }) {
+    if (isManager(req)) return;
+    if (productId) {
+      const cur = await q('SELECT s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
+      if (cur.length && (cur[0].kind || 'compra') === 'encomenda') throw forbidden('Este produto é de encomenda: só o gerente o pode alterar.');
+    }
+    if ((await supplierKind(q, supplierId)) === 'encomenda') throw forbidden('Só o gerente pode associar produtos a fornecedores de encomenda.');
+  }
+
   const costOf = (b) => (b.unit_cost === undefined ? undefined : (b.unit_cost === null || b.unit_cost === '' ? null : v.quantity(b.unit_cost, 'custo médio por unidade', { allowZero: true, max: 100000 })));
 
   r.get('/products', requirePerm('stock:read'), ah(async (req, res) => {
@@ -55,15 +73,21 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
 
   // Alertas para o painel inicial: stock baixo, validades e encomendas em curso
   r.get('/alerts', requirePerm('stock:read'), ah(async (req, res) => {
-    const low = await db.query(`SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.track_mode, p.stock_level, s.name AS supplier_name, s.kind AS supplier_kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE ${LOW_SQL} ORDER BY p.name`);
+    // O stock só vê alertas dos produtos de compra; os de encomenda (e as encomendas) são do gerente
+    const onlyCompra = !isManager(req);
+    const compraSql = onlyCompra ? " AND (s.kind IS NULL OR s.kind = 'compra')" : '';
+    const low = await db.query(`SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.track_mode, p.stock_level, s.name AS supplier_name, s.kind AS supplier_kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE ${LOW_SQL}${compraSql} ORDER BY p.name`);
     // Prazo "dura N dias": produtos com entrega registada cujo prazo acabou (ou acaba hoje)
     const withShelf = await db.query(
-      `SELECT p.id, p.name, p.unit, p.qty, p.shelf_days, p.last_delivery FROM products p
-        WHERE p.shelf_days IS NOT NULL AND p.last_delivery IS NOT NULL AND p.qty > 0 AND p.track_mode = 'quantidade' ORDER BY p.name`,
+      `SELECT p.id, p.name, p.unit, p.qty, p.shelf_days, p.last_delivery FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.shelf_days IS NOT NULL AND p.last_delivery IS NOT NULL AND p.qty > 0 AND p.track_mode = 'quantidade'${compraSql} ORDER BY p.name`,
     );
     const shelf = withShelf.map((p) => ({ ...p, shelf: shelfStatus(p.last_delivery, p.shelf_days, today(), p.qty) }))
       .filter((p) => p.shelf && p.shelf.status !== 'ok');
     // Encomendas: primeiro as que ainda falta fazer (prioridade), depois só a contagem das já pedidas
+    if (onlyCompra) {
+      return res.json({ low: low.map((p) => ({ ...p, level: p.track_mode === 'nivel' ? p.stock_level : null })), shelf, to_order: [], to_order_count: 0, waiting_count: 0, open_orders: 0 });
+    }
     const toOrder = await db.query(
       `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, s.name AS supplier_name
          FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
@@ -105,9 +129,10 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const forSale = v.bool(b.for_sale);
     const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
     const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
-    const unitCost = can(req.user.role, 'stats:read') ? (costOf(b) ?? null) : null;
+    const unitCost = can(req.user.role, 'costs:read') ? (costOf(b) ?? null) : null;
 
     const id = await db.tx(async (q) => {
+      await assertCanEdit(req, q, { supplierId });
       const ins = await q(
         'INSERT INTO products (name, category, unit, qty, min_qty, expiry_date, supplier_id, for_sale, track_mode, order_qty, unit_cost, shelf_days) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)',
         [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty, unitCost, shelfDays],
@@ -136,12 +161,13 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
     const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
 
+    await assertCanEdit(req, (sql, p2) => db.query(sql, p2), { productId: id, supplierId });
     const result = await db.query(
       'UPDATE products SET name = ?, category = ?, unit = ?, min_qty = ?, expiry_date = ?, supplier_id = ?, for_sale = ?, track_mode = ?, order_qty = ?, shelf_days = ? WHERE id = ?',
       [name, category, unit, trackMode === 'nivel' ? 0 : minQty, expiry, supplierId, forSale ? 1 : 0, trackMode, orderQty, shelfDays, id],
     );
     if (result.affectedRows === 0) throw notFound('Produto não encontrado');
-    const unitCost = can(req.user.role, 'stats:read') ? costOf(b) : undefined;
+    const unitCost = isManager(req) ? costOf(b) : undefined; // corrigir o custo à mão: só o gerente
     if (unitCost !== undefined) await db.query('UPDATE products SET unit_cost = ? WHERE id = ?', [unitCost, id]);
     await audit(req, 'editar_produto', 'product', id, name);
     res.json({ ok: true });
