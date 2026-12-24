@@ -47,6 +47,18 @@ const TABLES = [
 ];
 
 TABLES.push(
+  // Pedidos do gerente para a lista de compras (comprar mesmo que haja stock)
+  `CREATE TABLE IF NOT EXISTS shopping_requests (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    product_id  INT UNSIGNED NOT NULL,
+    qty         DECIMAL(12,3) NULL,
+    note        VARCHAR(200) NULL,
+    created_by  VARCHAR(50)  NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    done_at     DATETIME     NULL,
+    INDEX idx_shopping_requests_open (done_at),
+    CONSTRAINT fk_shopping_requests_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS device_sessions (
     id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_id       INT UNSIGNED NOT NULL,
@@ -59,18 +71,6 @@ TABLES.push(
     revoked_at    DATETIME     NULL,
     CONSTRAINT fk_device_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB`,
-  `CREATE TABLE IF NOT EXISTS api_keys (
-     id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-     name         VARCHAR(60) NOT NULL,
-     key_prefix   CHAR(8)     NOT NULL UNIQUE,
-     key_hash     CHAR(64)    NOT NULL,
-     scope        VARCHAR(20) NOT NULL DEFAULT 'checklist',
-     user_id      INT UNSIGNED NOT NULL,
-     created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
-     last_used_at DATETIME    NULL,
-     revoked_at   DATETIME    NULL,
-     CONSTRAINT fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-   ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS purchase_ops (
      op_id      VARCHAR(64)  PRIMARY KEY,
      product_id INT UNSIGNED NOT NULL,
@@ -105,8 +105,15 @@ export async function migrate(db, logger) {
     }
   }
 
+  // As chaves de API foram retiradas (a checklist no telemóvel usa a checklist sem login)
+  await db.query('DROP TABLE IF EXISTS api_keys');
   // Unidade "cx" passou a escrever-se "caixa"
   await db.query("UPDATE products SET unit = 'caixa' WHERE unit = 'cx'");
+  // Produtos feitos no café e vendidos ao balcão (tosta mista...): sem stock, só vendas
+  const tm = await db.query("SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'track_mode'");
+  if (tm.length && !String(tm[0].t).includes('sem_stock')) {
+    await db.query("ALTER TABLE products MODIFY track_mode ENUM('quantidade','nivel','sem_stock') NOT NULL DEFAULT 'quantidade'");
+  }
 
   // Passou a haver só duas contas: gerente e gestor de stock ("stock").
   // A conta partilhada antiga passa a ser o gestor de stock; as contas individuais são removidas.

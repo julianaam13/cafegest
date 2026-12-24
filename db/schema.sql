@@ -37,7 +37,7 @@ CREATE TABLE products (
   min_qty     DECIMAL(10,3) NOT NULL DEFAULT 0,
   expiry_date DATE         NULL,
   for_sale    TINYINT(1)   NOT NULL DEFAULT 0,   -- 1 = produto vendido diretamente (aparece nas vendas)
-  track_mode  ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal, açúcar...: há / pouco / acabou
+  track_mode  ENUM('quantidade','nivel','sem_stock') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal...: há / pouco / acabou; 'sem_stock' = feito no café, só vendas
   stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok',        -- só usado quando track_mode = 'nivel'
   order_qty   DECIMAL(10,3) NULL,                -- quantidade habitual de encomenda (opcional)
   unit_cost   DECIMAL(10,4) NULL,                -- custo médio por unidade (EUR), atualizado ao receber encomendas com preço
@@ -148,20 +148,6 @@ CREATE TABLE dish_sales (
   CONSTRAINT fk_dish_sales_recipe FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- Chaves de API (clientes que não são o navegador). Só se guarda o hash; âmbito limitado à checklist de compras.
-CREATE TABLE api_keys (
-  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  name         VARCHAR(60) NOT NULL,
-  key_prefix   CHAR(8)     NOT NULL UNIQUE,
-  key_hash     CHAR(64)    NOT NULL,
-  scope        VARCHAR(20) NOT NULL DEFAULT 'checklist',
-  user_id      INT UNSIGNED NOT NULL,
-  created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  last_used_at DATETIME    NULL,
-  revoked_at   DATETIME    NULL,
-  CONSTRAINT fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
 -- Checklist sem login no telemóvel: só a conta de stock e só para a checklist.
 -- Guarda só o hash do token de renovação; o gerente vê e revoga em Administração.
 CREATE TABLE device_sessions (
@@ -232,3 +218,16 @@ CREATE TABLE audit_log (
   INDEX idx_audit_created (created_at),
   INDEX idx_audit_user (username)
 ) ENGINE=InnoDB;
+
+-- Pedidos do gerente para a lista de compras (comprar mesmo que haja stock; substitui a linha calculada)
+CREATE TABLE IF NOT EXISTS shopping_requests (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    product_id  INT UNSIGNED NOT NULL,
+    qty         DECIMAL(12,3) NULL,
+    note        VARCHAR(200) NULL,
+    created_by  VARCHAR(50)  NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    done_at     DATETIME     NULL,
+    INDEX idx_shopping_requests_open (done_at),
+    CONSTRAINT fk_shopping_requests_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB;
