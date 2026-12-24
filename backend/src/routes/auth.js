@@ -6,8 +6,7 @@ import { ah } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { permissionsFor } from '../permissions.js';
-import { DEVICE_RE, DEVICE_ROLE, newDeviceToken } from '../lib/deviceSessions.js';
-import { keyMatches } from '../lib/apikeys.js';
+import { DEVICE_RE, DEVICE_ROLE, newDeviceToken, keyMatches } from '../lib/deviceSessions.js';
 
 // Hash falso para igualar o tempo de resposta quando o utilizador não existe
 const DUMMY_HASH = bcrypt.hashSync('palavra-passe-falsa', 10);
@@ -115,7 +114,7 @@ export default function authRoutes({ db, config, audit, authenticate }) {
   // "Usar a checklist neste telemóvel sem login": só o stock, com a sessão normal (palavra-passe) iniciada.
   // Devolve o token do telemóvel uma única vez; na BD fica só o hash. O gerente vê e revoga em Administração.
   r.post('/auth/device-session', authenticate, ah(async (req, res) => {
-    if (req.user.scope === 'checklist' || req.user.viaKey) throw new HttpError(403, 'Inicie sessão com a palavra-passe para ativar.');
+    if (req.user.scope === 'checklist') throw new HttpError(403, 'Inicie sessão com a palavra-passe para ativar.');
     if (req.user.role !== DEVICE_ROLE) throw new HttpError(403, 'Só a conta de stock pode usar a checklist sem login.');
     if (!(config.deviceSessionDays > 0)) throw new HttpError(409, 'A checklist sem login está desligada neste servidor (SESSION_DAYS_STOCK=0).');
     const device = typeof req.body?.device === 'string' ? req.body.device.trim().slice(0, 100) : '';

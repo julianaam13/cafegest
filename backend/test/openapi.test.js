@@ -12,14 +12,12 @@ let app;
 before(async () => { app = await startApp({ handler: () => [] }); });
 after(async () => { await app.close(); });
 
-test('OpenAPI: estrutura básica 3.0.x com esquemas de segurança Bearer e API key', () => {
+test('OpenAPI: estrutura básica 3.0.x com sessão Bearer (sem chaves de API)', () => {
   assert.match(spec.openapi, /^3\.0\./);
   assert.ok(spec.info.title && spec.info.version);
   assert.equal(spec.components.securitySchemes.bearerAuth.scheme, 'bearer');
-  assert.deepEqual(
-    [spec.components.securitySchemes.apiKeyAuth.type, spec.components.securitySchemes.apiKeyAuth.in, spec.components.securitySchemes.apiKeyAuth.name],
-    ['apiKey', 'header', 'X-API-Key'],
-  );
+  assert.equal(spec.components.securitySchemes.apiKeyAuth, undefined);
+  assert.equal(spec.paths['/api-keys'], undefined);
 });
 
 test('OpenAPI: cada operação tem resumo e respostas; todos os $ref apontam para algo que existe', () => {

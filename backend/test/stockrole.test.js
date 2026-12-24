@@ -30,7 +30,7 @@ test('stock: sem acesso a encomendas, fornecedores (escrita), vendas, estatísti
     ['GET', '/orders'], ['PATCH', '/orders/1/status', { status: 'recebido' }],
     ['POST', '/suppliers', { name: 'X' }], ['GET', '/sales?date=2026-12-01'],
     ['POST', '/sales/bulk', { sale_date: '2026-12-01', rows: [] }], ['GET', '/seasonal/overview?season=Natal'],
-    ['GET', '/stats/profit'], ['GET', '/api-keys'],
+    ['GET', '/stats/profit'], ['GET', '/users'],
   ]) {
     assert.equal((await app.call(m, p, { token: t, body: b })).status, 403, `${m} ${p}`);
   }

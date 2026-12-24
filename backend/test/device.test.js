@@ -2,7 +2,7 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp, tokenFor, auditActions } from './helpers.js';
 import { DEVICE_RE } from '../src/lib/deviceSessions.js';
-import { hashKey } from '../src/lib/apikeys.js';
+import { hashKey } from '../src/lib/deviceSessions.js';
 
 // Checklist no telemóvel sem login: só o stock, só a checklist, revogável, só o hash na BD.
 let sessions; // id -> { token_hash, token_prefix, revoked_at, valid }

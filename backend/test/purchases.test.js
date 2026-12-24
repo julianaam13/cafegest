@@ -1,16 +1,11 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp, tokenFor, auditActions } from './helpers.js';
-import { newApiKey } from '../src/lib/apikeys.js';
 
-const botKey = newApiKey();
 let seen = new Set(); // op_ids já registados (simula a PK da BD)
 let products;
 let dbDown = false;
 const handler = (sql, params) => {
-  if (/FROM api_keys k JOIN users u/.test(sql)) {
-    return [{ id: 1, name: 'integracao', key_hash: botKey.hash, scope: 'checklist', revoked_at: null, uid: 2, username: 'stock', uname: 'Gestor de stock', role: 'funcionario', active: 1 }];
-  }
   if (dbDown) { const e = new Error('connect ECONNREFUSED'); e.code = 'ECONNREFUSED'; throw e; }
   if (/INSERT IGNORE INTO purchase_ops/.test(sql)) {
     if (seen.has(params[0])) return { affectedRows: 0 };
@@ -89,15 +84,11 @@ test('BD em baixo: 503 (o telemóvel mantém a fila e tenta mais tarde)', async 
   dbDown = false;
 });
 
-test('sem sessão -> 401; uma chave de API confirma compras e a auditoria mostra qual chave', async () => {
+test('sem sessão -> 401; uma chave X-API-Key já não é aceite (as chaves de API foram retiradas)', async () => {
   reset();
   assert.equal((await app.call('POST', '/shopping-list/purchases', { body: { purchases: [] } })).status, 401);
-  const r = await app.call('POST', '/shopping-list/purchases', { apiKey: botKey.key, body: { purchases: [{ op_id: 'op-jjjjjjjj-10', product_id: 1, qty: 1 }] } });
-  assert.equal(r.status, 200);
-  assert.equal(r.data.results[0].status, 'applied');
-  const aud = app.db.calls.filter((c) => c.sql.startsWith('INSERT INTO audit_log') && c.params[2] === 'compras_checklist').pop();
-  assert.match(aud.params[5], /chave: integracao/);
-  assert.equal(aud.params[1], 'stock');
+  const r = await app.call('POST', '/shopping-list/purchases', { apiKey: 'cg_00000000_' + '0'.repeat(32), body: { purchases: [{ op_id: 'op-jjjjjjjj-10', product_id: 1, qty: 1 }] } });
+  assert.equal(r.status, 401);
 });
 
 test('preço fora do normal: a compra NÃO entra e volta para corrigir ou confirmar; confirmada entra no custo', async () => {
