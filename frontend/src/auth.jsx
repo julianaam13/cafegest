@@ -39,7 +39,11 @@ export function AuthProvider({ children }) {
   const openChecklist = useCallback(async ({ force = false } = {}) => {
     const d = getDevice();
     if (!d) return false;
-    if (sessionRef.current?.scope !== 'checklist') { setToken(null); writeSession(null); setSession(deviceSession(d)); }
+    if (sessionRef.current?.scope !== 'checklist') {
+      setToken(null); writeSession(null);
+      sessionRef.current = deviceSession(d); // já, para os pedidos que falhem antes do próximo render
+      setSession(sessionRef.current);
+    }
     if (refreshing.current) return refreshing.current;
     if (!force && Date.now() - lastRefresh.current < 10000) return false;
     lastRefresh.current = Date.now();
@@ -55,6 +59,7 @@ export function AuthProvider({ children }) {
         if (!failureKind(e)) { // o servidor respondeu "não": foi terminado pelo gerente ou expirou
           forgetDevice();
           setToken(null);
+          sessionRef.current = null;
           setSession(null);
           setNotice(REVOKED);
         }
@@ -75,8 +80,9 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       // Na checklist do telemóvel, um 401 quer dizer: acesso de 2 h acabou (pede outro) ou foi terminado
-      if (sessionRef.current?.scope === 'checklist' && getDevice()) openChecklist();
-      else logout('A sessão expirou. Inicie sessão novamente.');
+      if (!sessionRef.current) return; // já sem sessão (ex.: acesso do telemóvel terminado): fica o aviso que já está
+      if (sessionRef.current.scope === 'checklist') { if (getDevice()) openChecklist(); return; } // terminado: openChecklist já avisou
+      logout('A sessão expirou. Inicie sessão novamente.');
     });
   }, [logout, openChecklist]);
 
@@ -89,7 +95,8 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!getToken()) {
-      if (getDevice()) openChecklist({ force: true }).finally(() => setLoading(false));
+      // Checklist do telemóvel: aparece logo (mesmo sem rede, com a lista guardada); o acesso renova-se por trás
+      if (getDevice()) { openChecklist({ force: true }); setLoading(false); }
       else setLoading(false);
       return;
     }

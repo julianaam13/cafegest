@@ -32,10 +32,16 @@ export function failureKind(err) {
   return null;
 }
 
+const REQUEST_TIMEOUT_MS = 10000;
+
 export async function api(method, path, body) {
   let res;
+  // Sem resposta em 10 s conta como "sem rede" (com o Tailscale e sem Internet o pedido pode ficar pendurado)
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS) : null;
   try {
     res = await fetch('/api' + path, {
+      signal: ctrl?.signal,
       method,
       headers: {
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -45,6 +51,8 @@ export async function api(method, path, body) {
     });
   } catch {
     throw new ApiError(0, 'Sem ligação à rede.', 'NETWORK');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
