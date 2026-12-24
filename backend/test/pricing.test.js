@@ -53,7 +53,7 @@ test('prazo "dura N dias": ok, último dia, passou, sem prazo e sem stock', () =
   assert.equal(shelfStatus('2026-12-10', 2, '2026-12-13', 0), null);
 });
 
-test('lista de compras: leva o tipo de fornecedor e avisa itens sem quantidade habitual', () => {
+test('lista de compras: leva o tipo de fornecedor', () => {
   const products = [
     { id: 1, name: 'Filetes', unit: 'kg', qty: 1, min_qty: 2, supplier_name: 'Talho', supplier_kind: 'encomenda', order_qty: 4, track_mode: 'quantidade' },
     { id: 2, name: 'Salsa', unit: 'ramo', qty: 0, min_qty: 2, supplier_name: 'Supermercado', supplier_kind: 'compra', order_qty: null, track_mode: 'quantidade' },
@@ -62,8 +62,7 @@ test('lista de compras: leva o tipo de fornecedor e avisa itens sem quantidade h
   const { items } = computeShoppingPlan({ entries: [], recipeItems: [], products });
   const by = Object.fromEntries(items.map((i) => [i.name, i]));
   assert.equal(by.Filetes.supplier_kind, 'encomenda');
-  assert.equal(by.Filetes.no_order_qty, false);
-  assert.equal(by.Salsa.no_order_qty, true);
+  assert.equal(by.Filetes.to_buy, 1, 'mínimo 2 - stock 1');
   assert.equal(by['Sem fornecedor'].supplier_kind, 'compra', 'sem fornecedor conta como compra');
 });
 
@@ -122,10 +121,10 @@ test('encomenda: preço normal passa sem confirmação', async () => {
   assert.equal(r.status, 200);
 });
 
-test('corrigir o último preço: só o gerente; recalcula o custo médio', async () => {
+test('corrigir o último preço: gerente e stock (produto de compra); recalcula o custo médio', async () => {
   fresh();
-  const denied = await app.call('PUT', '/products/1/last-price', { token: tokenFor(2), body: { unit_price: 9 } });
-  assert.equal(denied.status, 403);
+  const stock = await app.call('PUT', '/products/1/last-price', { token: tokenFor(2), body: { unit_price: 9 } });
+  assert.equal(stock.status, 200, 'produto de compra: o stock também corrige');
   const r = await app.call('PUT', '/products/1/last-price', { token: tokenFor(1), body: { unit_price: 9 } });
   assert.equal(r.status, 200);
   // custo antes 8 com 1 em stock; entraram 3 a 9 -> (8*1 + 9*3) / 4 = 8,75

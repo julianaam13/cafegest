@@ -169,11 +169,11 @@ test('lista de compras: encomenda parcial deixa só o que falta', () => {
   assert.equal(r.items[0].incoming, 1.5);
 });
 
-test('lista de compras: quantidade habitual só se aplica quando nada foi encomendado', () => {
+test('lista de compras: compra-se o que falta (plano + mínimo - stock - encomendado), sem quantidade habitual', () => {
   const products = [P({ id: 1, name: 'Cerveja', unit: 'un', qty: 10, min_qty: 12, order_qty: 24 })];
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products }).items[0].to_buy, 24);
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products, incoming: { 1: 1 } }).items.length, 1);
+  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products }).items[0].to_buy, 2);
   assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products, incoming: { 1: 1 } }).items[0].to_buy, 1);
+  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products: [P({ id: 2, name: 'Tosta mista', unit: 'un', qty: 0, min_qty: 5, track_mode: 'sem_stock' })] }).items.length, 0, 'sem stock: nunca entra');
 });
 
 test('produtos por nível não entram na lista por quantidade e aparecem em "repor" quando pouco/acabou', () => {
@@ -184,7 +184,7 @@ test('produtos por nível não entram na lista por quantidade e aparecem em "rep
   ];
   assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products }).items.length, 0);
   const rs = computeLevelRestock({ products });
-  assert.deepEqual(rs.map((x) => [x.name, x.to_buy]), [['Fermento', 2], ['Sal', 1]]);
+  assert.deepEqual(rs.map((x) => [x.name, x.to_buy]), [['Fermento', null], ['Sal', null]], 'sem número: quem compra escreve');
   assert.equal(computeLevelRestock({ products, incoming: { 1: 1 } }).length, 1, 'já encomendado não volta a aparecer');
   assert.equal(isLowStock(products[0]), true);
   assert.equal(isLowStock(products[1]), false);

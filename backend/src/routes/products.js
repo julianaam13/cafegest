@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError, notFound, forbidden } from '../lib/errors.js';
-import { isLowStock, LEVELS, MOVEMENT_TYPES, shelfStatus } from '../lib/logic.js';
+import { buildShopping, toOrderGroups, urgentLow } from '../lib/shopping.js';
+import { isLowStock, LEVELS, MOVEMENT_TYPES, mondayOf, shelfStatus } from '../lib/logic.js';
 import { weightedAvgCost } from '../lib/costs.js';
 import { applyStockMovement } from '../lib/stock.js';
 import { can } from '../permissions.js';
@@ -10,6 +11,7 @@ import { PRICE_MAX_UNIT } from '../lib/pricing.js';
 
 const PRODUCT_COLS = `p.id, p.name, p.category, p.unit, p.qty, p.min_qty, p.expiry_date, p.for_sale,
        p.track_mode, p.stock_level, p.order_qty, p.unit_cost, p.shelf_days, p.last_delivery, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind`;
+
 
 const LOW_SQL = "((p.track_mode = 'quantidade' AND p.qty < p.min_qty) OR (p.track_mode = 'nivel' AND p.stock_level <> 'ok'))";
 
@@ -75,34 +77,38 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
   r.get('/alerts', requirePerm('stock:read'), ah(async (req, res) => {
     // O stock só vê alertas dos produtos de compra; os de encomenda (e as encomendas) são do gerente
     const onlyCompra = !isManager(req);
-    const compraSql = onlyCompra ? " AND (s.kind IS NULL OR s.kind = 'compra')" : '';
-    const low = await db.query(`SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.track_mode, p.stock_level, s.name AS supplier_name, s.kind AS supplier_kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE ${LOW_SQL}${compraSql} ORDER BY p.name`);
+    const isCompra = (p) => (p.supplier_kind || 'compra') === 'compra';
+    const q = (sql, p) => db.query(sql, p);
+    const t = today();
+    const shop = await buildShopping(q, mondayOf(t));
+    // Stock baixo = urgente: não chega para hoje e amanhã (ou abaixo do mínimo, se não está no plano destes dias)
+    let low = (await urgentLow(q, t, shop.products)).map((p) => ({ ...p, incoming: shop.incoming[p.id] || 0 }));
+    if (onlyCompra) low = low.filter(isCompra);
     // Prazo "dura N dias": produtos com entrega registada cujo prazo acabou (ou acaba hoje)
+    const compraSql = onlyCompra ? " AND (s.kind IS NULL OR s.kind = 'compra')" : '';
     const withShelf = await db.query(
       `SELECT p.id, p.name, p.unit, p.qty, p.shelf_days, p.last_delivery FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
         WHERE p.shelf_days IS NOT NULL AND p.last_delivery IS NOT NULL AND p.qty > 0 AND p.track_mode = 'quantidade'${compraSql} ORDER BY p.name`,
     );
-    const shelf = withShelf.map((p) => ({ ...p, shelf: shelfStatus(p.last_delivery, p.shelf_days, today(), p.qty) }))
+    const shelf = withShelf.map((p) => ({ ...p, shelf: shelfStatus(p.last_delivery, p.shelf_days, t, p.qty) }))
       .filter((p) => p.shelf && p.shelf.status !== 'ok');
-    // Encomendas: primeiro as que ainda falta fazer (prioridade), depois só a contagem das já pedidas
+    const buy = [...shop.items, ...shop.restock].filter(isCompra);
     if (onlyCompra) {
-      return res.json({ low: low.map((p) => ({ ...p, level: p.track_mode === 'nivel' ? p.stock_level : null })), shelf, to_order: [], to_order_count: 0, waiting_count: 0, open_orders: 0 });
+      return res.json({ low, shelf, to_buy_count: buy.length, to_order: [], to_order_count: 0, pending_count: 0, waiting_count: 0 });
     }
-    const toOrder = await db.query(
-      `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, s.name AS supplier_name
-         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
-        WHERE o.status = 'pendente' ORDER BY s.name, o.id LIMIT 12`,
-    );
+    // Por encomendar: calculado (plano da semana + mínimo - stock - já encomendado), agrupado por fornecedor
+    const groups = toOrderGroups(shop.items, shop.restock);
     const cnt = await db.query(
-      "SELECT SUM(status = 'pendente') AS to_order, SUM(status = 'encomendado') AS waiting FROM orders WHERE status IN ('pendente', 'encomendado')",
+      "SELECT SUM(status = 'pendente') AS pending, SUM(status = 'encomendado') AS waiting FROM orders WHERE status IN ('pendente', 'encomendado')",
     );
     res.json({
-      low: low.map((p) => ({ ...p, level: p.track_mode === 'nivel' ? p.stock_level : null })),
+      low,
       shelf,
-      to_order: toOrder,
-      to_order_count: Number(cnt[0]?.to_order || 0),
+      to_buy_count: buy.length,
+      to_order: groups,
+      to_order_count: groups.reduce((n, g) => n + g.items.length, 0),
+      pending_count: Number(cnt[0]?.pending || 0), // encomendas criadas mas ainda não feitas ao fornecedor
       waiting_count: Number(cnt[0]?.waiting || 0),
-      open_orders: Number(cnt[0]?.to_order || 0) + Number(cnt[0]?.waiting || 0),
     });
   }));
 
@@ -127,7 +133,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const shelfDays = shelfOf(b);
     const supplierId = v.optionalId(b.supplier_id, 'fornecedor');
     const forSale = v.bool(b.for_sale);
-    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
+    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel', 'sem_stock'], 'controlo de stock');
     const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
     const unitCost = can(req.user.role, 'costs:read') ? (costOf(b) ?? null) : null;
 
@@ -158,7 +164,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const shelfDays = shelfOf(b);
     const supplierId = v.optionalId(b.supplier_id, 'fornecedor');
     const forSale = v.bool(b.for_sale);
-    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel'], 'controlo de stock');
+    const trackMode = v.oneOf(b.track_mode ?? 'quantidade', ['quantidade', 'nivel', 'sem_stock'], 'controlo de stock');
     const orderQty = b.order_qty === undefined || b.order_qty === null || b.order_qty === '' ? null : v.quantity(b.order_qty, 'quantidade habitual de encomenda');
 
     await assertCanEdit(req, (sql, p2) => db.query(sql, p2), { productId: id, supplierId });
@@ -184,14 +190,16 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
   }));
 
   // Corrige o preço da última receção/compra com preço (só o gerente) e recalcula o custo médio.
-  r.get('/products/:id/last-price', requirePerm('stats:read'), ah(async (req, res) => {
+  r.get('/products/:id/last-price', requirePerm('costs:read'), ah(async (req, res) => {
     const id = v.id(req.params.id);
     const rows = await db.query('SELECT id, source, qty, unit_price, username, created_at FROM price_log WHERE product_id = ? ORDER BY id DESC LIMIT 1', [id]);
     res.json(rows[0] ? { ...rows[0], qty: Number(rows[0].qty), unit_price: Number(rows[0].unit_price) } : null);
   }));
 
-  r.put('/products/:id/last-price', requirePerm('stats:read'), ah(async (req, res) => {
+  // Corrigir o último preço (enganou-se na checklist): gerente em todos; stock só nos produtos de compra
+  r.put('/products/:id/last-price', requirePerm('costs:read'), ah(async (req, res) => {
     const id = v.id(req.params.id);
+    await assertCanEdit(req, (sql, p) => db.query(sql, p), { productId: id });
     const price = v.quantity(req.body?.unit_price, 'preço por unidade', { max: PRICE_MAX_UNIT - 0.0001 });
     const cost = await db.tx(async (q) => {
       const rows = await q('SELECT id, source, ref, qty, qty_before, cost_before FROM price_log WHERE product_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE', [id]);
@@ -207,8 +215,10 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     res.json({ ok: true, unit_cost: cost });
   }));
 
-  r.delete('/products/:id', requirePerm('stock:delete'), ah(async (req, res) => {
+  // O stock também apaga produtos de compra (supermercado); os de encomenda só o gerente
+  r.delete('/products/:id', requirePerm('stock:write'), ah(async (req, res) => {
     const id = v.id(req.params.id);
+    await assertCanEdit(req, (sql, p) => db.query(sql, p), { productId: id });
     const result = await db.query('DELETE FROM products WHERE id = ?', [id]);
     if (result.affectedRows === 0) throw notFound('Produto não encontrado');
     await audit(req, 'apagar_produto', 'product', id, null);

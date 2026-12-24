@@ -15,6 +15,36 @@ const OP_ID = /^[A-Za-z0-9_-]{8,64}$/;
 export default function purchaseRoutes({ db, audit, requirePerm }) {
   const r = Router();
 
+  // Pedido do gerente para a lista de compras: comprar este produto (do supermercado), mesmo que haja stock.
+  // Um só pedido aberto por produto: pedir outra vez atualiza o mesmo (sem duplicados).
+  r.post('/shopping-requests', requirePerm('orders:create'), ah(async (req, res) => {
+    const b = req.body || {};
+    const productId = v.id(b.product_id, 'produto');
+    const qty = b.qty === undefined || b.qty === null || b.qty === '' ? null : v.quantity(b.qty, 'quantidade', { max: 100000 });
+    const note = v.str(b.note, 'nota', { max: 200, optional: true });
+    const p = await db.query('SELECT p.name, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
+    if (!p.length) throw new HttpError(404, 'Produto não encontrado');
+    if (p[0].kind === 'encomenda') throw new HttpError(400, `${p[0].name} é de encomenda: use Encomendas.`);
+    const open = await db.query('SELECT id FROM shopping_requests WHERE product_id = ? AND done_at IS NULL', [productId]);
+    let id;
+    if (open.length) {
+      id = open[0].id;
+      await db.query('UPDATE shopping_requests SET qty = ?, note = ?, created_by = ?, created_at = NOW() WHERE id = ?', [qty, note, req.user.username, id]);
+    } else {
+      id = (await db.query('INSERT INTO shopping_requests (product_id, qty, note, created_by) VALUES (?, ?, ?, ?)', [productId, qty, note, req.user.username])).insertId;
+    }
+    await audit(req, 'pedido_compra', 'product', productId, `${p[0].name}${qty != null ? ` ${qty}` : ''}`);
+    res.status(open.length ? 200 : 201).json({ id, updated: open.length > 0 });
+  }));
+
+  r.delete('/shopping-requests/:id', requirePerm('orders:create'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const r2 = await db.query('DELETE FROM shopping_requests WHERE id = ? AND done_at IS NULL', [id]);
+    if (!r2.affectedRows) throw new HttpError(404, 'Pedido não encontrado');
+    await audit(req, 'pedido_compra_cancelado', 'shopping_request', id, null);
+    res.json({ ok: true });
+  }));
+
   r.post('/shopping-list/purchases', requirePerm('stock:write'), ah(async (req, res) => {
     const list = req.body?.purchases;
     if (!Array.isArray(list) || list.length === 0 || list.length > 100) {
@@ -64,6 +94,8 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
           } else {
             await applyStockMovement(q, { productId: op.product_id, type: 'entrada', qty: op.qty, note: 'Compra (checklist)', user: req.user });
           }
+          // Pedido do gerente para este produto: fica feito
+          await q('UPDATE shopping_requests SET done_at = NOW() WHERE product_id = ? AND done_at IS NULL', [op.product_id]);
           return 'applied';
         });
         results.push({ op_id: op.op_id, status, ...(reasons ? { reasons } : {}) });
@@ -75,7 +107,7 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
 
     const n = (s) => results.filter((x) => x.status === s).length;
     await audit(req, 'compras_checklist', 'shopping', null,
-      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('needs_confirm') + n('rejected')} com preço por rever, ${n('error')} com erro${req.user.viaKey ? ` (chave: ${req.user.viaKey})` : ''}`);
+      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('needs_confirm') + n('rejected')} com preço por rever, ${n('error')} com erro`);
     res.json({ results });
   }));
 

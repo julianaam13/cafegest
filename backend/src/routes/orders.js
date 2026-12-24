@@ -52,6 +52,11 @@ export default function orderRoutes({ db, audit, requirePerm }) {
           supplierId = supplierId || p[0].supplier_id;
         }
         if (!name) throw new HttpError(400, `Item ${i + 1}: indique o nome ou o produto`);
+        // O supermercado não recebe encomendas: essas compras vão para a lista de compras (checklist)
+        if (supplierId) {
+          const sk = await q('SELECT kind FROM suppliers WHERE id = ?', [supplierId]);
+          if (sk[0]?.kind === 'compra') throw new HttpError(400, `${name}: é de compra no supermercado. Acrescente-o à lista de compras.`);
+        }
 
         const ins = await q(
           'INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, note, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?)',

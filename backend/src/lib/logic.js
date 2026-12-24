@@ -98,7 +98,7 @@ export function computeShoppingPlan({ entries, recipeItems, products, incoming =
   const items = [];
   const covered = [];
   for (const p of products) {
-    if (isLevelProduct(p)) continue;
+    if (isLevelProduct(p) || p.track_mode === 'sem_stock') continue;
     const req = round3(required.get(p.id) || 0);
     const stock = Number(p.qty);
     const min = Number(p.min_qty);
@@ -117,9 +117,8 @@ export function computeShoppingPlan({ entries, recipeItems, products, incoming =
     else if (req > 0 && stock - req < min) reason = 'abaixo_minimo_apos_plano';
     else reason = 'stock_baixo';
 
-    // Quantidade habitual de encomenda (ex.: 1 grade de cerveja): só se ainda não há nada encomendado
-    const habitual = p.order_qty ? Number(p.order_qty) : 0;
-    const toBuy = inc > 0 ? net : round3(Math.max(net, habitual));
+    // Compra-se o que falta para o plano da semana + o mínimo extra (sem "quantidade habitual")
+    const toBuy = net;
 
     items.push({
       product_id: p.id,
@@ -136,7 +135,6 @@ export function computeShoppingPlan({ entries, recipeItems, products, incoming =
       supplier_id: p.supplier_id ?? null,
       supplier_name: p.supplier_name ?? null,
       supplier_kind: p.supplier_kind ?? 'compra', // sem fornecedor = compra (vai-se à loja)
-      no_order_qty: !habitual, // o gerente ainda não definiu a quantidade habitual
     });
   }
 
@@ -161,11 +159,10 @@ export function computeLevelRestock({ products, incoming = {} }) {
       name: p.name,
       unit: p.unit,
       level: p.stock_level,
-      to_buy: p.order_qty ? Number(p.order_qty) : 1,
+      to_buy: null, // sem número: quem compra escreve quanto comprou (ou o gerente faz um pedido com quantidade)
       supplier_id: p.supplier_id ?? null,
       supplier_name: p.supplier_name ?? null,
       supplier_kind: p.supplier_kind ?? 'compra',
-      no_order_qty: !p.order_qty,
     }))
     .sort((a, b) => (a.supplier_name || '￿').localeCompare(b.supplier_name || '￿', 'pt') || a.name.localeCompare(b.name, 'pt'));
 }
@@ -211,6 +208,8 @@ export function summarizeProductStats(rows) {
 // Sugere a quantidade a encomendar no ano targetYear:
 //  - média ponderada das VENDAS dos últimos 3 anos (pesos 3, 2, 1: o mais recente conta mais)
 //  - margem de segurança de 5%; sobe para 15% se no último ano esgotou (procura pode ter sido maior)
+const fmt2 = (n) => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
+
 export function suggestSeasonalOrder(history, targetYear, { maxYears = 3 } = {}) {
   const past = history
     .filter((h) => h.year < targetYear)
@@ -235,8 +234,9 @@ export function suggestSeasonalOrder(history, targetYear, { maxYears = 3 } = {})
   const explanation =
     `Média ponderada de vendas (${past.map((p) => p.year).join(', ')}): ${Math.round(avgSold * 10) / 10}. ` +
     (soldOutLastYear
-      ? `Esgotou em ${last.year}, por isso foi somada uma margem de 15%.`
-      : `Margem de segurança de 5%.`);
+      ? `Esgotou em ${last.year}, por isso foi somada uma margem de 15%`
+      : `Margem de segurança de 5%`) +
+    ` (${fmt2(avgSold * (1 + margin))} → ${suggested}).`;
 
   return {
     suggested,
