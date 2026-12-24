@@ -248,7 +248,7 @@ export function daysError(days) {
 }
 
 // Acrescenta o prato aos dias. Se já lá estiver, devolve { conflicts } para o utilizador escolher.
-// choices: { 'AAAA-MM-DD': 'sum' | 'replace' | 'skip' }
+// choices: { 'AAAA-MM-DD': 'replace' | 'skip' } (somar doses não faz sentido no plano)
 export async function addToPlan(recipeId, days, choices = {}) {
   const entries = days.filter((d) => choices[d.date] !== 'skip').map((d) => ({
     date: d.date, recipe_id: recipeId, portions: Number(d.portions), ...(choices[d.date] ? { on_conflict: choices[d.date] } : {}),
@@ -264,7 +264,7 @@ export async function addToPlan(recipeId, days, choices = {}) {
 
 // O mesmo prato já está no dia: somar, substituir ou tirar esse dia
 export function ConflictChoices({ conflicts, onDone, onCancel }) {
-  const [choice, setChoice] = useState(() => Object.fromEntries(conflicts.map((c) => [c.date, 'sum'])));
+  const [choice, setChoice] = useState(() => Object.fromEntries(conflicts.map((c) => [c.date, 'replace'])));
   return (
     <div className="conflicts">
       <p><strong>Este prato já está planeado {conflicts.length > 1 ? 'nalguns dos dias escolhidos' : 'nesse dia'}.</strong></p>
@@ -273,7 +273,7 @@ export function ConflictChoices({ conflicts, onDone, onCancel }) {
           <legend>{dayLong(c.date)}</legend>
           <div>Já tem <strong>{c.recipe_name} — {c.existing_portions} doses</strong>. Pediu {c.new_portions} doses.</div>
           <div className="seg">
-            {[['sum', `Somar (fica ${c.existing_portions + c.new_portions})`], ['replace', `Substituir (fica ${c.new_portions})`], ['skip', 'Tirar este dia (fica como está)']].map(([k, l]) => (
+            {[['replace', `Substituir (fica ${c.new_portions})`], ['skip', `Manter as ${c.existing_portions} que já tem`]].map(([k, l]) => (
               <label key={k}><input type="radio" name={`c-${c.date}`} checked={choice[c.date] === k} onChange={() => setChoice({ ...choice, [c.date]: k })} /> {l}</label>
             ))}
           </div>

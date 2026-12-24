@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth.jsx';
 import { roleLabel } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Stock from './pages/Stock.jsx';
 import Plan from './pages/Plan.jsx';
-import Orders from './pages/Orders.jsx';
+import Purchases from './pages/Purchases.jsx';
 import Suppliers from './pages/Suppliers.jsx';
 import Sales from './pages/Sales.jsx';
 import Stats from './pages/Stats.jsx';
@@ -20,9 +20,9 @@ import Checklist from './pages/Checklist.jsx';
 const NAV = [
   ['/', 'Início', null],
   ['/stock', 'Stock', 'stock:read'],
-  ['/planeamento', 'Planeamento e compras', 'plan:read'],
+  ['/planeamento', 'Planeamento e Receitas', 'plan:read'],
+  ['/lista-compras', 'Compras e Encomendas', 'shopping:read'],
   ['/compras', 'Checklist de compras', 'shopping:read'],
-  ['/encomendas', 'Encomendas', 'orders:read'],
   ['/fornecedores', 'Fornecedores', 'suppliers:write'],
   ['/vendas', 'Vendas', 'sales:read'],
   ['/estatisticas', 'Estatísticas', 'stats:read'],
@@ -35,6 +35,7 @@ export default function App() {
   const { user, can, loading, logout, checklistOnly } = useAuth();
   const [open, setOpen] = useState(false);
   const [wantLogin, setWantLogin] = useState(false);
+  const loc = useLocation();
 
   if (loading) return <p className="center muted">A carregar…</p>;
   if (!user) return <Login />;
@@ -56,7 +57,7 @@ export default function App() {
   }
 
   const links = NAV.filter(([, , perm]) => !perm || can(perm))
-    .map(([to, label, perm]) => [to, to === '/planeamento' && !can('plan:write') ? 'Plano e lista de compras' : label, perm]);
+    .map(([to, label, perm]) => [to, to === '/planeamento' && !can('recipes:write') ? 'Plano da semana' : to === '/lista-compras' && !can('orders:read') ? 'Lista de compras' : label, perm]);
   const showAdmin = can(ADMIN[2]);
   return (
     <div className="shell">
@@ -71,7 +72,8 @@ export default function App() {
       </header>
       <nav className={`sidebar ${open ? 'open' : ''}`}>
         {links.map(([to, label]) => (
-          <NavLink key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}>{label}</NavLink>
+          <NavLink key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}
+            className={({ isActive }) => (isActive || (to === '/lista-compras' && loc.pathname.startsWith('/encomendas')) ? 'active' : '')}>{label}</NavLink>
         ))}
         {showAdmin && (
           <NavLink to={ADMIN[0]} className="nav-admin" onClick={() => setOpen(false)}>{ADMIN[1]}</NavLink>
@@ -84,7 +86,8 @@ export default function App() {
           <Route path="/stock" element={<Stock />} />
           <Route path="/planeamento" element={<Plan />} />
           <Route path="/compras" element={<Checklist />} />
-          <Route path="/encomendas" element={can('orders:read') ? <Orders /> : <Navigate to="/" replace />} />
+          <Route path="/encomendas" element={can('orders:read') ? <Purchases tab="encomendas" /> : <Navigate to="/" replace />} />
+          <Route path="/lista-compras" element={<Purchases tab="compras" />} />
           <Route path="/fornecedores" element={can('suppliers:write') ? <Suppliers /> : <Navigate to="/" replace />} />
           <Route path="/vendas" element={can('sales:read') ? <Sales /> : <Navigate to="/" replace />} />
           <Route path="/estatisticas" element={can('stats:read') ? <Stats /> : <Navigate to="/" replace />} />

@@ -1,32 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
-  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, downloadBlob, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, useStored, Notice,
+  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, Notice,
 } from '../ui.jsx';
-import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
-import { displayUnit, fmtQty, toBase } from '../lib/units.js';
+import { fmtQty } from '../lib/units.js';
 import {
-  ChangeWhen, ConflictChoices, DayPicker, IngredientRows, addToPlan, buildItems, dayLong, dayShort, daysError, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek,
+  ChangeWhen, ConflictChoices, IngredientRows, addToPlan, buildItems, dayLong, dayShort, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek, toNum,
 } from '../lib/recipeTools.jsx';
-
-const REASONS = {
-  falta_plano: ['red', 'Não chega para o plano'],
-  abaixo_minimo_apos_plano: ['orange', 'Fica abaixo do mínimo'],
-  stock_baixo: ['orange', 'Stock baixo'],
-};
 
 export default function Plan() {
   const { can } = useAuth();
   const [params] = useSearchParams();
-  const tabs = [['semana', 'Plano da semana'], ['compras', 'Lista de compras'], ...(can('recipes:write') ? [['receitas', 'Receitas']] : [])];
+  const tabs = [['semana', 'Plano da semana'], ...(can('recipes:write') ? [['receitas', 'Receitas']] : [])];
   const [tab, setTab] = useState(tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'semana');
+  const [newRecipe, setNewRecipe] = useState(0); // "+ Nova receita" no topo da página
   const [week, setWeek] = useState(mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(params.get('semana') || '') ? params.get('semana') : todayLocal()));
 
   return (
     <>
-      <PageHead title={can('plan:write') ? 'Planeamento e compras' : 'Plano e lista de compras'} />
+      {params.get('tab') === 'compras' && <Navigate to="/lista-compras" replace />}
+      <PageHead title={can('recipes:write') ? 'Planeamento e Receitas' : 'Plano da semana'}>
+        {tab === 'receitas' && can('recipes:write') && (
+          <>
+            <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>
+            <button className="btn primary" onClick={() => setNewRecipe((n) => n + 1)}>+ Nova receita</button>
+          </>
+        )}
+      </PageHead>
       <div className="tabs" role="tablist">
         {tabs.map(([k, t]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
@@ -39,9 +41,8 @@ export default function Plan() {
           <button className="btn small" onClick={() => setWeek(addDays(week, 7))}>Semana seguinte →</button>
         </div>
       )}
-      {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} showItems={!can('plan:write')} />}
-      {tab === 'compras' && <Shopping week={week} canOrder={can('orders:create')} />}
-      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} />}
+      {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} showItems />}
+      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} newRecipe={newRecipe} />}
     </>
   );
 }
@@ -140,7 +141,7 @@ function WeekPlan({ week, canEdit, showItems }) {
   function keepMine() {
     const conflicts = copyConflictsOf({ entries, prevE: copy.prev, isPastDay: isPast });
     if (!conflicts.length) { applyCopy('keep', copy.prev); return; }
-    setCopy({ ...copy, step: 'conflicts', conflicts, choices: Object.fromEntries(conflicts.map((c) => [c.key, 'mine'])) });
+    setCopy({ ...copy, step: 'conflicts', conflicts, choices: Object.fromEntries(conflicts.map((c) => [c.key, 'prev'])) });
   }
   function applyCopy(mode, prevE, choices = {}) {
     const past = entries.filter((e) => isPast(e.day_of_week));
@@ -191,7 +192,6 @@ function WeekPlan({ week, canEdit, showItems }) {
                       <div className="dup-warn" role="alert">
                         <div>{name} já tem <strong>{nameOf(entries[dup.other].recipe_id)} — {entries[dup.other].portions} doses</strong>.</div>
                         <div className="actions">
-                          <button className="btn small" onClick={() => resolveDup('sum')}>Somar (fica {Number(entries[dup.other].portions) + Number(e.portions || 0)})</button>
                           <button className="btn small" onClick={() => resolveDup('replace')}>Substituir (fica {e.portions})</button>
                           <button className="btn small" onClick={() => resolveDup('other')}>Escolher outro prato</button>
                           <button className="btn small" onClick={() => resolveDup('cancel')}>Cancelar</button>
@@ -244,7 +244,7 @@ function WeekPlan({ week, canEdit, showItems }) {
             <fieldset key={c.key} className="conflict">
               <legend>{dayLong(dateOf(c.day))} — {nameOf(c.recipe_id)}</legend>
               <div className="seg">
-                {[['mine', `Ficar com as ${c.mine} que já estão`], ['prev', `Ficar com as ${c.prev} da semana anterior`], ['sum', `Somar (fica ${c.mine + c.prev})`]].map(([k, l]) => (
+                {[['mine', `Ficar com as ${c.mine} que já estão`], ['prev', `Ficar com as ${c.prev} da semana anterior`]].map(([k, l]) => (
                   <label key={k}><input type="radio" name={`cc-${c.key}`} checked={copy.choices[c.key] === k} onChange={() => setCopy({ ...copy, choices: { ...copy.choices, [c.key]: k } })} /> {l}</label>
                 ))}
               </div>
@@ -314,150 +314,11 @@ function Agenda({ week, today, entries, kindOf, showItems }) {
   );
 }
 
-// ---------- Lista de compras ----------
-const LEVEL_LABEL = { pouco: 'Pouco', acabou: 'Acabou' };
-const toNum = (v) => Number(String(v).trim().replace(',', '.'));
-const isQty = (v) => String(v ?? '').trim() !== '' && Number.isFinite(toNum(v)) && toNum(v) > 0;
-
-const factorOf = (l) => displayUnit(l.to_buy, l.unit).factor; // 0,2 kg -> escreve-se em g
-const baseQty = (l, raw) => toBase(toNum(raw), factorOf(l)); // o que se escreve -> kg / l / un
-
-function Shopping({ week, canOrder }) {
-  const list = useLoad(() => get(`/shopping-list?week=${week}`), [week]);
-  // As quantidades escritas ficam guardadas por semana: sobrevivem a mudar de página ou recarregar
-  const [qtys, setQtys] = useStored(`cafegest_a_comprar_${week}`, {});
-  const [msg, setMsg] = useState(null);
-  const [kind, setKind] = useState('info');
-
-  const d = list.data;
-  const lines = d ? [
-    ...d.items.map((i) => ({ ...i, key: i.product_id })),
-    ...d.restock.map((i) => ({ ...i, key: i.product_id, restock: true })),
-  ] : [];
-  // Encomenda = o gerente encomenda ao fornecedor; Compra = vai-se à loja (checklist do gestor de stock)
-  const orderLines = lines.filter((l) => l.supplier_kind === 'encomenda');
-  const buyLines = lines.filter((l) => l.supplier_kind !== 'encomenda');
-  const setQty = (key, v) => setQtys((q) => ({ ...q, [key]: v }));
-  const typed = orderLines.filter((l) => isQty(qtys[l.key]));
-
-  function useSuggestions() {
-    setQtys(Object.fromEntries(orderLines.map((l) => [l.key, fmtNum(l.to_buy * factorOf(l))])));
-  }
-
-  async function createOrders() {
-    if (!typed.length) { setKind('error'); setMsg('Escreva a quantidade a encomendar em pelo menos um produto.'); return; }
-    try {
-      const r = await post('/orders', { items: typed.map((l) => ({ product_id: l.product_id, qty: baseQty(l, qtys[l.key]), supplier_id: l.supplier_id || undefined })) });
-      setQtys((q) => { const n = { ...q }; for (const l of typed) delete n[l.key]; return n; });
-      setKind('success');
-      setMsg(<>{r.ids.length} encomenda(s) criada(s). <Link to="/encomendas">Ir para encomendas →</Link></>);
-      list.reload();
-    } catch (e) { setKind('error'); setMsg(e.message); }
-  }
-
-  // Linhas para o PDF/texto: o que escreveu; se não escreveu nada, as sugestões
-  function groups() {
-    const src = (canOrder ? lines : buyLines).map((l) => (isQty(qtys[l.key]) && l.supplier_kind === 'encomenda' ? { ...l, qty: fmtQty(baseQty(l, qtys[l.key]), l.unit), typed: true } : { ...l, qty: fmtQty(l.to_buy, l.unit) }));
-    const m = new Map();
-    for (const l of src) {
-      const k = l.supplier_name || 'Sem fornecedor';
-      if (!m.has(k)) m.set(k, []);
-      m.get(k).push({ name: l.name, qty: l.qty, unit: '' });
-    }
-    return [...m.entries()].map(([supplier, ls]) => ({ supplier, lines: ls }));
-  }
-  const title = `Lista de compras — semana de ${fmtDate(week)}`;
-
-  async function downloadPdf() {
-    try { downloadBlob(`lista-compras-${week}.pdf`, await buildShoppingPdf({ title, groups: groups() })); } catch (e) { setKind('error'); setMsg(e.message || 'Não foi possível gerar o PDF.'); }
-  }
-  async function copyText() {
-    try {
-      await navigator.clipboard.writeText(shoppingText({ title, groups: groups() }));
-      setKind('success'); setMsg('Lista copiada. Cole-a no WhatsApp.');
-    } catch { setKind('error'); setMsg('Não foi possível copiar. Use o PDF.'); }
-  }
-  const noQty = (i) => i.no_order_qty && canOrder && (
-    <small className="muted"> <Link to={`/stock?editar=${i.product_id}`} className="row-link">sem quantidade definida: definir</Link></small>
-  );
-
-  function table(rows, editable) {
-    return (
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Produto</th><th>Fornecedor</th><th className="num">Em stock</th><th className="num">Plano precisa</th><th>{editable ? 'A encomendar' : 'A comprar'}</th><th>Motivo</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((i) => {
-              const du = displayUnit(i.to_buy, i.unit);
-              return (
-                <tr key={`${i.restock ? 'r' : 'q'}${i.key}`}>
-                  <td data-label="Produto"><strong>{i.name}</strong>{noQty(i)}</td>
-                  <td data-label="Fornecedor">{i.supplier_name || '—'}</td>
-                  <td data-label="Em stock" className="num">{i.restock ? <Badge kind="red">{LEVEL_LABEL[i.level]}</Badge> : fmtQty(i.stock, i.unit)}</td>
-                  <td data-label="Plano precisa" className="num">{i.restock ? '—' : fmtQty(i.required, i.unit)}</td>
-                  <td data-label={editable ? 'A encomendar' : 'A comprar'}>
-                    {editable && canOrder ? (
-                      <span className="buy-cell">
-                        <input className="qty" inputMode="decimal" value={qtys[i.key] ?? ''} placeholder={fmtNum(i.to_buy * du.factor)}
-                          aria-label={`Quantidade a encomendar de ${i.name} (sugerido ${fmtQty(i.to_buy, i.unit)})`}
-                          onChange={(e) => setQty(i.key, e.target.value)} />
-                        <span className="buy-unit">{du.unit}</span>
-                      </span>
-                    ) : <strong>{fmtQty(i.to_buy, i.unit)}</strong>}
-                  </td>
-                  <td data-label="Motivo">{i.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={REASONS[i.reason][0]}>{REASONS[i.reason][1]}</Badge>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <Notice kind={kind}>{msg}</Notice>
-      <Loading state={list} />
-      {d && (
-        <>
-          {!d.has_plan && <Alert kind="info">Esta semana ainda não tem plano. A lista mostra só os produtos abaixo do mínimo.</Alert>}
-          {canOrder && d.covered.length > 0 && (
-            <Alert kind="info">{d.covered.length} produto(s) já encomendado(s) e fora da lista: {d.covered.map((c) => c.name).join(', ')}. <Link to="/encomendas">Ir para encomendas →</Link></Alert>
-          )}
-          {(canOrder ? lines : buyLines).length === 0 && <p className="card">Nada para comprar.</p>}
-
-          {canOrder && orderLines.length > 0 && (
-            <>
-              <div className="split-title"><h2>Encomendas</h2><Badge kind="blue">{orderLines.length}</Badge><Link to="/encomendas" className="row-link">Ir para encomendas →</Link></div>
-              {table(orderLines, true)}
-            </>
-          )}
-          {buyLines.length > 0 && (
-            <>
-              <div className="split-title"><h2>Compras</h2><Badge kind="blue">{buyLines.length}</Badge><Link to="/compras" className="row-link">Abrir a checklist →</Link></div>
-              {table(buyLines, false)}
-            </>
-          )}
-          <div className="actions sticky-actions">
-            {canOrder && <button className="btn" onClick={useSuggestions} disabled={!orderLines.length}>Usar sugestões</button>}
-            <button className="btn" onClick={downloadPdf} disabled={!lines.length}>Descarregar PDF</button>
-            <button className="btn" onClick={copyText} disabled={!lines.length}>Copiar como texto</button>
-            {canOrder && <button className="btn primary" onClick={createOrders} disabled={!typed.length}>Encomendar ({typed.length})</button>}
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
 // ---------- Receitas ----------
 // Lista simples: nome · custo por dose · preço · margem. Abrir mostra os ingredientes com quantidade e custo.
 // (O consumo por semana passou para Estatísticas → Custos.)
 export const KIND_LABEL = { prato: 'Prato', sopa: 'Sopa', diario: 'Todos os dias' };
-function Recipes({ canEdit, openId }) {
+function Recipes({ canEdit, openId, newRecipe }) {
   const { can } = useAuth();
   const showMoney = can('stats:read');
   const list = useLoad(() => get('/recipes'));
@@ -468,12 +329,14 @@ function Recipes({ canEdit, openId }) {
   const [filter, setFilter] = useState('');
 
   async function open(r, edit = false) {
-    if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: '', weekly_portions: '', kind: 'prato' });
+    // pratos do dia: 6 € por omissão (pode mudar-se)
+    if (!r.id) return setEditing({ name: '', instructions: '', items: [], sale_price: 6, weekly_portions: '', kind: 'prato' });
     try {
       const full = await get(`/recipes/${r.id}`);
       if (edit) { setViewing(null); setEditing(full); } else setViewing({ ...full, summary: list.data?.find((x) => x.id === r.id) });
     } catch (e) { setKind('error'); setMsg(e.message); }
   }
+  useEffect(() => { if (newRecipe) open({}); }, [newRecipe]); // eslint-disable-line react-hooks/exhaustive-deps
   // Vindo do assistente ("Ver na página de receitas"): abre logo essa receita
   useEffect(() => { if (openId) open({ id: openId }); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -490,8 +353,6 @@ function Recipes({ canEdit, openId }) {
           <option value="">Todas</option>
           <option value="prato">Pratos</option><option value="sopa">Sopas</option><option value="diario">Todos os dias</option>
         </select>
-        {canEdit && <button className="btn primary" onClick={() => open({})}>+ Nova receita</button>}
-        {canEdit && <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>}
       </div>
       <Notice kind={kind}>{msg}</Notice>
       <Loading state={list} />
@@ -519,53 +380,110 @@ function Recipes({ canEdit, openId }) {
         </div>
       )}
       {showMoney && list.data?.some((r) => r.missing_costs > 0) && <p className="muted small-text">* faltam custos de alguns ingredientes.</p>}
-      {viewing && <RecipeView recipe={viewing} canEdit={canEdit} showMoney={showMoney} onClose={() => setViewing(null)} onEdit={() => open(viewing, true)} onDelete={() => remove(viewing)} />}
+      {viewing && <RecipeView recipe={viewing} canEdit={canEdit} showMoney={showMoney} onClose={() => setViewing(null)} onEdit={() => open(viewing, true)} onDelete={() => remove(viewing)}
+        onPlanned={(t) => { setViewing(null); setKind('success'); setMsg(t); }} />}
       {editing && <RecipeForm recipe={editing} canEdit={canEdit} onClose={() => setEditing(null)} onSaved={(t) => { setEditing(null); setKind('success'); setMsg(t); list.reload(); }} />}
     </>
   );
 }
 
-// Ver uma receita: ingredientes de uma dose com quantidade e custo (quantidade x custo médio)
-function RecipeView({ recipe, canEdit, showMoney, onClose, onEdit, onDelete }) {
+// Ver uma receita: ingredientes já para as doses do plano (o próximo dia em que o prato é servido), com custo.
+// Mudar as doses mostra a diferença; o gerente pode passar essas doses para o plano (no próximo dia ou noutro).
+function RecipeView({ recipe, canEdit, showMoney, onClose, onEdit, onDelete, onPlanned }) {
+  const { can } = useAuth();
   const s = recipe.summary || {};
-  const total = recipe.items.reduce((t, i) => t + (i.cost || 0), 0);
+  const pd = recipe.plan_doses;
+  const base = pd?.portions || 1;
+  const [doses, setDoses] = useState(String(base));
+  const [step, setStep] = useState('view'); // view | when | conflicts
+  const [when, setWhen] = useState(pd?.upcoming ? 'next' : 'other');
+  const [date, setDate] = useState(pd?.upcoming ? pd.date : addDays(todayLocal(), 1));
+  const [conflicts, setConflicts] = useState(null);
+  const [error, setError] = useState('');
+  const n = Math.max(1, Math.round(Number(String(doses).replace(',', '.')) || 0));
+  const valid = Number(String(doses).replace(',', '.')) >= 1;
+  const changed = valid && n !== base;
+  const perDose = recipe.items.reduce((t, i) => t + (i.cost || 0), 0);
+  const day = when === 'next' && pd?.upcoming ? pd.date : date;
+
+  async function apply(choices = {}) {
+    setError('');
+    try {
+      const r = await addToPlan(recipe.id, [{ date: day, portions: n }], choices);
+      if (r.conflicts) { setConflicts(r.conflicts); setStep('conflicts'); return; }
+      onPlanned(choices[day] === 'skip' ? 'O plano ficou como estava.' : `${recipe.name}: ${n} doses em ${dayLong(day)}.`);
+    } catch (e) { setError(e.message); }
+  }
+
+  if (step === 'conflicts') {
+    return (
+      <Modal title={recipe.name} onClose={onClose}>
+        <ConflictChoices conflicts={conflicts} onCancel={() => setStep('view')} onDone={(c) => apply(c)} />
+      </Modal>
+    );
+  }
   return (
     <Modal title={recipe.name} onClose={onClose} wide>
-      <p className="muted">{KIND_LABEL[recipe.kind || 'prato']}{recipe.instructions ? ` · ${recipe.instructions}` : ''}</p>
+      <p className="muted">{KIND_LABEL[recipe.kind || 'prato']}</p>
       {showMoney && (
         <div className="recipe-stats">
-          <div><small className="muted">Custo por dose</small><strong>{fmtEur(s.cost_per_dish ?? total)}</strong></div>
+          <div><small className="muted">Custo por dose</small><strong>{fmtEur(s.cost_per_dish ?? perDose)}</strong></div>
           <div><small className="muted">Preço</small><strong>{fmtEur(recipe.sale_price)}</strong></div>
           <div><small className="muted">Margem</small><strong>{s.margin == null ? '—' : `${fmtNum(s.margin)}%`}</strong></div>
+          <div><small className="muted">Custo para {n} doses</small><strong>{fmtEur(perDose * n)}</strong></div>
         </div>
       )}
+      <div className="doses-box">
+        <label className="entry">
+          <span>Quantidades para</span>
+          <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => setDoses(e.target.value)} aria-label="Doses" />
+          <span>doses</span>
+        </label>
+        <span className="muted small-text">
+          {pd ? `${pd.upcoming ? 'No plano de' : 'Da última vez, em'} ${dayLong(pd.date)}: ${pd.portions} doses.` : 'Este prato ainda não está no plano.'}
+          {changed && ' Só para ver: a receita não muda.'}
+        </span>
+      </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Ingrediente (1 dose)</th><th className="num">Quantidade</th>{showMoney && <th className="num">Custo</th>}</tr></thead>
+          <thead><tr><th>Ingrediente</th><th className="num">Para {n} doses</th>{changed && <th className="num">Diferença</th>}{showMoney && <th className="num">Custo</th>}</tr></thead>
           <tbody>
-            {recipe.items.length === 0 && <tr><td colSpan="3" className="muted">Sem ingredientes.</td></tr>}
+            {recipe.items.length === 0 && <tr><td colSpan="4" className="muted">Sem ingredientes.</td></tr>}
             {recipe.items.map((i) => (
               <tr key={i.product_id}>
                 <td data-label="Ingrediente">{i.name}</td>
-                <td data-label="Quantidade" className="num">{fmtQty(i.qty, i.unit)}</td>
-                {showMoney && <td data-label="Custo" className="num">{i.cost == null ? <span className="muted">sem custo</span> : fmtEur(i.cost)}</td>}
+                <td data-label={`Para ${n} doses`} className="num">{fmtQty(i.qty * n, i.unit)}</td>
+                {changed && <td data-label="Diferença" className="num">{n > base ? '+' : '−'}{fmtQty(Math.abs(i.qty * (n - base)), i.unit)}</td>}
+                {showMoney && <td data-label="Custo" className="num">{i.cost == null ? <span className="muted">sem custo</span> : fmtEur(i.cost * n)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {recipe.scheduled?.length > 0 && <p className="muted small-text">Alteração marcada a partir de {recipe.scheduled.map((x) => fmtDate(x.valid_from)).join(', ')}.</p>}
+      {step === 'when' && (
+        <div className="when-box">
+          <Alert>{error}</Alert>
+          <strong>Pôr {n} doses de {recipe.name} no plano:</strong>
+          {pd?.upcoming && <label><input type="radio" checked={when === 'next'} onChange={() => setWhen('next')} /> no próximo dia em que é servido ({dayLong(pd.date)})</label>}
+          <label><input type="radio" checked={when === 'other'} onChange={() => setWhen('other')} /> noutro dia</label>
+          {when === 'other' && <input type="date" value={date} min={todayLocal()} onChange={(e) => setDate(e.target.value)} aria-label="Dia" />}
+        </div>
+      )}
       <div className="modal-foot">
-        {canEdit && <button className="btn danger" onClick={onDelete}>Apagar</button>}
-        <button className="btn" onClick={onClose}>Fechar</button>
-        {canEdit && <button className="btn primary" onClick={onEdit}>Editar</button>}
+        {canEdit && step === 'view' && <button className="btn danger" onClick={onDelete}>Apagar</button>}
+        <button className="btn" onClick={step === 'when' ? () => setStep('view') : onClose}>{step === 'when' ? 'Voltar' : 'Fechar'}</button>
+        {can('plan:write') && changed && step === 'view' && <button className="btn" onClick={() => setStep('when')}>Mudar o plano para {n} doses</button>}
+        {step === 'when' && <button className="btn primary" disabled={!day} onClick={() => apply()}>Pôr no plano</button>}
+        {canEdit && step === 'view' && <button className="btn primary" onClick={onEdit}>Editar</button>}
       </div>
     </Modal>
   );
 }
 
-// Formulário de receita: quantidades escritas para N doses (a app guarda por dose), sugestão
-// de quantidade por ingrediente, dias para servir (opcional) e, ao editar, a partir de quando mudam.
+// Formulário de receita: quantidades escritas para N doses (a app guarda por dose) e sugestão de quantidade por
+// ingrediente. Ao editar, as quantidades aparecem para as doses do plano (só para ver) e pergunta-se a partir
+// de quando mudam. Pôr a receita num dia faz-se no Planeamento.
 function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   const { can } = useAuth();
   const prods = useLoad(() => get('/products'));
@@ -576,17 +494,15 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
   const [rkind, setRkind] = useState(recipe.kind || 'prato');
   const [name, setName] = useState(recipe.name);
-  const [instructions, setInstructions] = useState(recipe.instructions || '');
-  const [doses, setDoses] = useState('1');
+  const planDoses = recipe.plan_doses?.portions || 1;
+  const [doses, setDoses] = useState(String(recipe.id ? planDoses : 1));
   const [rows, setRows] = useState(() => (recipe.items.length
-    ? recipe.items.map((i) => rowFromPerDose(i.product_id, i.qty, i.unit, 1))
+    ? recipe.items.map((i) => rowFromPerDose(i.product_id, i.qty, i.unit, recipe.id ? planDoses : 1))
     : [{ product_id: '', qty: '', unit: '' }]));
-  const [days, setDays] = useState([]);
   const [error, setError] = useState('');
   const [step, setStep] = useState('form'); // form | when | conflicts
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(null); // { id, text } depois de gravar a receita
 
   // Ao editar, mudar o nº de doses mostra as quantidades para esse nº (a receita não muda)
   function changeDoses(v) {
@@ -600,28 +516,14 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
     setDoses(v);
   }
 
-  async function afterSave(id, text) {
-    if (!days.length) { onSaved(text); return; }
-    setSaved({ id, text });
-    await addDays2(id, text, {});
-  }
-  async function addDays2(id, text, choices) {
-    try {
-      const r = await addToPlan(id, days, choices);
-      if (r.conflicts) { setPending({ conflicts: r.conflicts }); setStep('conflicts'); setBusy(false); return; }
-      const n = days.filter((d) => choices[d.date] !== 'skip').length;
-      onSaved(n ? `${text} Acrescentada ao plano em ${n} dia(s).` : `${text} Não foi acrescentada ao plano.`);
-    } catch (e) { onSaved(`${text} Não foi possível acrescentar ao plano: ${e.message}`); }
-  }
+  async function afterSave(id, text) { onSaved(text); }
 
   async function submit(e) {
     e.preventDefault();
     setError('');
     const b = buildItems(rows, products || [], doses);
     if (b.error) { setError(b.error); return; }
-    const de = daysError(days);
-    if (de) { setError(de); return; }
-    const body = { name, instructions: instructions || null, items: b.items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst, kind: rkind };
+    const body = { name, instructions: recipe.instructions || null, items: b.items, sale_price: price === '' ? null : price, weekly_portions: weeklyEst === '' ? null : weeklyEst, kind: rkind };
     setBusy(true);
     try {
       if (recipe.id) {
@@ -652,16 +554,6 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
       </Modal>
     );
   }
-  if (step === 'conflicts') {
-    return (
-      <Modal title={title} onClose={() => onSaved(`${saved.text} Não foi acrescentada ao plano.`)} wide>
-        <p className="muted">{saved.text}</p>
-        <ConflictChoices conflicts={pending.conflicts}
-          onCancel={() => onSaved(`${saved.text} Não foi acrescentada ao plano.`)}
-          onDone={(choices) => { setBusy(true); addDays2(saved.id, saved.text, choices); }} />
-      </Modal>
-    );
-  }
 
   return (
     <Modal title={title} onClose={onClose} wide>
@@ -682,22 +574,19 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
           </div>
         )}
         <h3>Ingredientes</h3>
-        <div className="entry">
-          <span>Quantidades para</span>
-          <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => changeDoses(e.target.value)} aria-label="Quantidades para quantas doses" />
-          <span>dose(s)</span>
+        <div className={recipe.id ? 'doses-box info' : 'entry'}>
+          <span className="entry">
+            <span>Quantidades para</span>
+            <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => changeDoses(e.target.value)} aria-label="Quantidades para quantas doses" />
+            <span>dose(s)</span>
+          </span>
+          <span className="muted small-text">{recipe.id
+            ? `Informativo: ${recipe.plan_doses ? `são as doses do plano (${dayShort(recipe.plan_doses.date)})` : 'o prato ainda não está no plano'}. Mudar as doses só muda o que se vê; para mudar o plano use "Mudar o plano" ao abrir a receita.`
+            : 'Escreva as quantidades para este número de doses; a app guarda-as por dose.'}</span>
         </div>
-        <p className="muted small-text">{recipe.id ? 'Mudar o número de doses recalcula as quantidades mostradas.' : 'Escreva as quantidades para o número de doses indicado; a app guarda-as por dose.'}</p>
         {products && (
           <IngredientRows rows={rows} setRows={setRows} products={products} setProducts={setProducts}
             averages={avgs.data || []} doses={doses} canEdit={canEdit} />
-        )}
-        <Field label="Modo de preparação (opcional)"><textarea rows="3" value={instructions} onChange={(e) => setInstructions(e.target.value)} disabled={!canEdit} /></Field>
-        {canEdit && can('plan:write') && (
-          <details className="serve-days" open={days.length > 0}>
-            <summary>Servir em (opcional)</summary>
-            <DayPicker days={days} onChange={setDays} defaultPortions={doses} />
-          </details>
         )}
         {recipe.scheduled?.length > 0 && (
           <p className="muted small-text">Alteração marcada: a partir de {recipe.scheduled.map((s) => fmtDate(s.valid_from)).join(', ')} esta receita muda de ingredientes.</p>
