@@ -80,6 +80,9 @@ export default function Seasonal() {
 // Marcar os cartões e "Criar encomendas" cria encomendas pendentes (com o produto do stock, se houver um igual).
 function Suggestions({ o, onDone, onError }) {
   const products = useLoad(() => get('/products'));
+  const suppliers = useLoad(() => get('/suppliers'));
+  const [sup, setSup] = useState({}); // produto -> fornecedor escolhido (⋯)
+  const [menu, setMenu] = useState(null);
   const [qty, setQty] = useState({});
   const [pick, setPick] = useState({});
   const [why, setWhy] = useState(null);
@@ -97,13 +100,14 @@ function Suggestions({ o, onDone, onError }) {
     try {
       const items = chosen.map((p) => {
         const prod = match(p.product_name);
+        const supplierId = sup[p.product_name] ? Number(sup[p.product_name]) : (prod?.supplier_id || undefined);
         return prod
-          ? { product_id: prod.id, qty: Number(qty[p.product_name]), note: `${o.season} ${o.target_year}` }
-          : { item_name: p.product_name, unit: 'un', qty: Number(qty[p.product_name]), note: `${o.season} ${o.target_year}` };
+          ? { product_id: prod.id, qty: Number(qty[p.product_name]), supplier_id: supplierId, note: `${o.season} ${o.target_year}` }
+          : { item_name: p.product_name, unit: 'un', qty: Number(qty[p.product_name]), supplier_id: supplierId, note: `${o.season} ${o.target_year}` };
       });
       const r = await post('/orders', { items });
       setPick({});
-      onDone(<>{r.ids.length} encomenda(s) pendente(s) criada(s). <Link to="/encomendas">Ir para encomendas →</Link></>);
+      onDone(<>{r.ids.length} encomenda(s) pendente(s) criada(s). <Link to="/encomendas" className="go-inline">Ir para encomendas ›</Link></>);
     } catch (e) { onError(e.message); } finally { setBusy(false); }
   }
 
@@ -123,7 +127,16 @@ function Suggestions({ o, onDone, onError }) {
                 <label className="check"><input type="checkbox" checked={!!pick[p.product_name]} onChange={(e) => setPick({ ...pick, [p.product_name]: e.target.checked })} aria-label={`Encomendar ${p.product_name}`} /></label>
                 <strong className="season-name">{p.product_name}</strong>
                 <button type="button" className="icon info-btn" aria-label={`Porquê ${sg.suggested ?? ''}`} title="Porquê?" onClick={() => setWhy(why === p.product_name ? null : p.product_name)}>i</button>
+                <button type="button" className="icon more-btn" aria-label={`Escolher fornecedor de ${p.product_name}`} title="Fornecedor" onClick={() => setMenu(menu === p.product_name ? null : p.product_name)}>⋯</button>
               </div>
+              {(menu === p.product_name || sup[p.product_name]) && (
+                <label className="season-sup small-text">Fornecedor
+                  <select value={sup[p.product_name] || ''} onChange={(e) => setSup({ ...sup, [p.product_name]: e.target.value })} aria-label={`Fornecedor de ${p.product_name}`}>
+                    <option value="">{match(p.product_name)?.supplier_name ? `${match(p.product_name).supplier_name} (do produto)` : '— escolher —'}</option>
+                    {(suppliers.data || []).filter((x) => x.kind !== 'compra').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="season-qty">
                 encomendar <input className="qty" type="number" min="0" value={qty[p.product_name] ?? ''} onChange={(e) => setQty({ ...qty, [p.product_name]: e.target.value })} aria-label={`Quantidade de ${p.product_name}`} />
                 {sg.suggested !== null && sg.change_vs_last !== 0 && <span className="muted"> ({sg.change_vs_last > 0 ? '+' : ''}{sg.change_vs_last} que em {sg.last_year})</span>}

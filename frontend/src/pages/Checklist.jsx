@@ -31,6 +31,8 @@ export default function Checklist() {
   const [savedAt, setSavedAt] = useState(() => loadSnapshot(window.localStorage, week)?.savedAt ?? null);
   const [fail, setFail] = useState(null); // 'network' | 'server' | 'db' | null
   const [error, setError] = useState('');
+  const [barError, setBarError] = useState(''); // erros ao confirmar: aparecem em baixo, junto do botão
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(!data);
   const [marks, setMarks] = useStored(`cafegest_marcas_${week}`, {}); // product_id -> { qty, price, f }
   const [pending, setPending] = useState(() => queue.pending());
@@ -90,13 +92,14 @@ export default function Checklist() {
     const n = { ...m };
     if (n[l.key]) delete n[l.key];
     else {
-      const d = displayUnit(l.to_buy, l.unit); // 0,2 kg -> 200 g
-      n[l.key] = { qty: fmtNum(l.to_buy * d.factor), price: '', f: d.factor };
+      // sem quantidade (produtos por nível): quem compra escreve quanto comprou
+      const d = l.to_buy == null ? { factor: 1 } : displayUnit(l.to_buy, l.unit); // 0,2 kg -> 200 g
+      n[l.key] = { qty: l.to_buy == null ? '' : fmtNum(l.to_buy * d.factor), price: '', f: d.factor };
     }
     return n;
   });
   const edit = (l, field, value) => {
-    setWarns([]);
+    setWarns([]); setBarError('');
     if (field === 'price') setRowErr((e) => { const n = { ...e }; delete n[l.key]; return n; });
     setMarks((m) => ({ ...m, [l.key]: { ...m[l.key], [field]: value } }));
   };
@@ -104,8 +107,8 @@ export default function Checklist() {
   // force = "Está certo": os preços que pediam confirmação seguem confirmados (e entram no custo médio)
   async function confirm(force = false) {
     const bad = marked.find((l) => !okQty(marks[l.key].qty));
-    if (bad) { setError(`Indique a quantidade comprada de ${bad.name}.`); return; }
-    setError('');
+    if (bad) { setBarError(`Indique a quantidade comprada de ${bad.name}.`); return; }
+    setBarError('');
 
     // Preços fora do normal (as mesmas regras do servidor, que volta a verificar):
     // recusado -> corrigir na linha; fora do normal -> "Está certo" ou "Corrigir"
@@ -121,7 +124,7 @@ export default function Checklist() {
       else if (c.level === 'confirm') problems.push(...c.reasons);
     }
     setRowErr(refused);
-    if (Object.keys(refused).length) { setWarns([]); setError('Há preços para corrigir (ver a vermelho).'); return; }
+    if (Object.keys(refused).length) { setWarns([]); setBarError(Object.values(refused).join(' ')); return; }
     if (problems.length && !force) { setWarns(problems); return; }
 
     for (const l of marked) {
@@ -156,14 +159,15 @@ export default function Checklist() {
   }
 
   const groups = new Map();
-  for (const l of lines) {
+  const q = search.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const shown = q ? lines.filter((l) => l.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q)) : lines;
+  for (const l of shown) {
     const k = l.supplier_name || 'Sem fornecedor';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(l);
   }
 
   const failText = fail ? FAIL_TEXT[fail] : '';
-  const covered = (data?.covered || []);
 
   return (
     <>
@@ -202,16 +206,15 @@ export default function Checklist() {
         </div>
       ))}
 
-      {covered.length > 0 && (
-        <Alert kind="info">
-          {covered.length} produto(s) já encomendado(s) e fora da lista: {covered.map((c) => c.name).join(', ')}.
-          {can('orders:read') && <> <Link to="/encomendas">Ir para encomendas →</Link></>}
-        </Alert>
+      {data && lines.length > 6 && (
+        <div className="filters">
+          <input type="search" placeholder="Pesquisar na lista…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Pesquisar na lista" />
+        </div>
       )}
-
       {loading && <p className="muted">A carregar…</p>}
       {data && lines.length === 0 && pending.length === 0 && <p className="card">Nada para comprar.</p>}
 
+      {q && shown.length === 0 && <p className="muted">Nenhum produto da lista com esse nome.</p>}
       {[...groups.entries()].map(([supplier, ls]) => (
         <section key={supplier} className="card checklist">
           <h2>{supplier}</h2>
@@ -224,14 +227,11 @@ export default function Checklist() {
                 <label className="check-main">
                   <input type="checkbox" checked={!!m || inQueue} disabled={inQueue || !can('stock:write')} onChange={() => toggle(l)} aria-label={`Comprado: ${l.name}`} />
                   <span className="check-name">{l.name}</span>
-                  <span className="muted">{inQueue ? '' : fmtQty(l.to_buy, l.unit)}</span>
-                  {l.restock && <Badge kind="orange">Repor</Badge>}
-                  {l.no_order_qty && !inQueue && <Badge kind="gray">sem quantidade definida</Badge>}
+                  <span className="muted">{inQueue || l.to_buy == null ? '' : fmtQty(l.to_buy, l.unit)}</span>
+                  {l.restock && <Badge kind="orange">{l.level === 'acabou' ? 'Acabou' : 'Pouco'}</Badge>}
                   {inQueue && <Badge kind="blue">Na fila</Badge>}
                 </label>
-                {l.no_order_qty && !inQueue && !checklistOnly && can('stock:write') && (
-                  <small className="muted"><Link to={`/stock?editar=${l.product_id}`} className="row-link">Definir quantidade</Link></small>
-                )}
+                {l.request && <div className="request-note small-text check-note">Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}</div>}
                 {m && !inQueue && (
                   <div className="check-fields">
                     <label>Comprei <input className="qty" inputMode="decimal" value={m.qty} onChange={(e) => edit(l, 'qty', e.target.value)} aria-label={`Quantidade comprada de ${l.name}`} /> {dispUnit}</label>
@@ -253,6 +253,7 @@ export default function Checklist() {
               {warns.map((w) => <div key={w}>{w}</div>)}
             </div>
           )}
+          {barError && <div className="alert error" role="alert">{barError}</div>}
           {failText && <div className="alert info" role="status">{failText}{pending.length > 0 && ` (${pending.length} por sincronizar)`}</div>}
           <div className="actions">
             {warns.length > 0 && <button className="btn" onClick={() => setWarns([])}>Corrigir</button>}

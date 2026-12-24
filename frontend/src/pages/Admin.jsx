@@ -8,7 +8,9 @@ export default function Admin() {
   const { user } = useAuth();
   const users = useLoad(() => get('/users'));
   const [auditUser, setAuditUser] = useState('');
-  const audit = useLoad(() => get(`/audit?limit=100${auditUser ? `&user=${encodeURIComponent(auditUser)}` : ''}`), [auditUser]);
+  // Registo de atividade: mostra os 10 mais recentes; "Ver mais" vai buscando mais 20
+  const [auditLimit, setAuditLimit] = useState(10);
+  const audit = useLoad(() => get(`/audit?limit=${auditLimit}${auditUser ? `&user=${encodeURIComponent(auditUser)}` : ''}`), [auditUser, auditLimit]);
   const [resetting, setResetting] = useState(null);
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
@@ -60,17 +62,16 @@ export default function Admin() {
       </section>
 
       <DeviceSessions onChange={() => audit.reload()} />
-      <ApiKeys onChange={() => audit.reload()} />
 
       <section className="card">
         <h2>Registo de atividade (auditoria)</h2>
         <div className="filters">
-          <select value={auditUser} onChange={(e) => setAuditUser(e.target.value)} aria-label="Filtrar por utilizador">
+          <select value={auditUser} onChange={(e) => { setAuditUser(e.target.value); setAuditLimit(10); }} aria-label="Filtrar por utilizador">
             <option value="">Todos os utilizadores</option>
             {(users.data || []).map((u) => <option key={u.id} value={u.username}>{u.username}</option>)}
           </select>
         </div>
-        <Loading state={audit} />
+        {!audit.data && <Loading state={audit} />}
         {audit.data && (
           <div className="table-wrap">
             <table>
@@ -85,6 +86,9 @@ export default function Admin() {
               </tbody>
             </table>
           </div>
+        )}
+        {audit.data?.length === auditLimit && auditLimit < 500 && (
+          <button className="link see-all" onClick={() => setAuditLimit((n) => Math.min(500, n + 20))}>Ver mais ›</button>
         )}
       </section>
 
@@ -109,70 +113,6 @@ function ResetPassword({ u, onClose, onDone }) {
         <div className="modal-foot"><button type="button" className="btn" onClick={onClose}>Cancelar</button><button className="btn primary">Repor</button></div>
       </form>
     </Modal>
-  );
-}
-
-// Chaves de API: para clientes que não são o navegador (ex.: uma app ou integração). Só dão acesso à checklist de compras.
-function ApiKeys({ onChange }) {
-  const keys = useLoad(() => get('/api-keys'));
-  const [name, setName] = useState('');
-  const [created, setCreated] = useState(null); // { name, key } (só se mostra uma vez)
-  const [error, setError] = useState('');
-  const [copied, setCopied] = useState(false);
-
-  async function create(e) {
-    e.preventDefault();
-    setError(''); setCopied(false);
-    try {
-      const r = await post('/api-keys', { name });
-      setCreated({ name: r.name, key: r.key });
-      setName(''); keys.reload(); onChange();
-    } catch (err) { setError(err.message); }
-  }
-  async function revoke(k) {
-    if (!window.confirm(`Revogar a chave "${k.name}"? Quem a usa deixa de ter acesso.`)) return;
-    try { await del(`/api-keys/${k.id}`); keys.reload(); onChange(); } catch (err) { setError(err.message); }
-  }
-  async function copy() {
-    try { await navigator.clipboard.writeText(created.key); setCopied(true); } catch { setError('Não foi possível copiar. Selecione e copie a chave à mão.'); }
-  }
-
-  return (
-    <section className="card">
-      <h2>Chaves de API</h2>
-      <p className="muted small-text">Para ligar outra aplicação à checklist de compras (opcional; o navegador não precisa). Cada chave só consegue ver a lista de compras, confirmar compras e ver alertas, e pode ser revogada a qualquer momento.</p>
-      <Alert>{error}</Alert>
-      {created && (
-        <div className="alert success">
-          <strong>Chave "{created.name}" criada.</strong> Copie-a agora: não volta a ser mostrada.
-          <pre className="recovery">{created.key}</pre>
-          <div className="actions"><button className="btn small" onClick={copy}>{copied ? 'Copiada' : 'Copiar'}</button><button className="btn small" onClick={() => setCreated(null)}>Já guardei</button></div>
-        </div>
-      )}
-      <form className="filters" onSubmit={create}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome (ex.: app de compras)" maxLength={60} required aria-label="Nome da chave" />
-        <button className="btn primary">Criar chave</button>
-      </form>
-      <Loading state={keys} />
-      {keys.data && keys.data.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Nome</th><th>Chave</th><th>Última utilização</th><th>Estado</th><th /></tr></thead>
-            <tbody>
-              {keys.data.map((k) => (
-                <tr key={k.id} className={k.revoked ? 'dim' : ''}>
-                  <td data-label="Nome"><strong>{k.name}</strong></td>
-                  <td data-label="Chave"><code>cg_{k.key_prefix}_…</code></td>
-                  <td data-label="Última utilização">{k.last_used_at ? fmtDateTime(k.last_used_at) : 'nunca'}</td>
-                  <td data-label="Estado">{k.revoked ? <Badge kind="gray">Revogada</Badge> : <Badge kind="green">Ativa</Badge>}</td>
-                  <td className="row-actions">{!k.revoked && <button className="btn small danger" onClick={() => revoke(k)}>Revogar</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
   );
 }
 

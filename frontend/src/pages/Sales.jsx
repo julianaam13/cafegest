@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { get, post } from '../api.js';
-import { Alert, Badge, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad, Notice } from '../ui.jsx';
+import { Alert, Loading, PageHead, addDays, fmtNum, todayLocal, useLoad, Notice } from '../ui.jsx';
 
 // Registo diário de vendidos e sobras dos produtos de venda direta (pastelaria, etc.)
 function ProductSales() {
@@ -9,23 +9,32 @@ function ProductSales() {
   const [rows, setRows] = useState([]);
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
+  const [search, setSearch] = useState('');
+  const [cat, setCat] = useState('');
 
   useEffect(() => {
     if (data.data) setRows([...data.data.rows].sort((a, b) => (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt') || a.name.localeCompare(b.name, 'pt')).map((r) => ({
-      product_id: r.product_id, name: r.name, category: r.category || 'Outros', qty_sold: r.qty_sold ?? '', qty_leftover: r.qty_leftover ?? '',
+      product_id: r.product_id, name: r.name, category: r.category || 'Outros', made: r.track_mode === 'sem_stock', qty_sold: r.qty_sold ?? '', qty_leftover: r.qty_leftover ?? '',
       // "Recebido": o guardado; se não houver, o que chegou nesse dia segundo as encomendas
       qty_received: r.qty_received ?? r.arrived_qty ?? '', prev_leftover: r.prev_leftover ?? null, from_order: r.qty_received == null && r.arrived_qty != null,
     })));
   }, [data.data]);
 
-  // Disponível = sobras de ontem + recebido hoje (só se houver pelo menos um dos dois)
+  // Disponível = sobras de ontem + recebido hoje (só se houver pelo menos um dos dois).
+  // Vendidos + sobras acima do disponível: quase sempre falta preencher o Recebido desse dia.
+  const totalOf = (r) => (r.prev_leftover ?? 0) + Number(r.qty_received || 0);
+  const isOver = (r) => !r.made && (r.prev_leftover !== null || r.qty_received !== '' || Number(r.qty_sold) > 0)
+    && (Number(r.qty_sold) || 0) + (Number(r.qty_leftover) || 0) > totalOf(r);
   function available(r) {
+    if (r.made) return <span className="muted">—</span>;
     const known = r.prev_leftover !== null || r.qty_received !== '';
     if (!known) return <span className="muted">—</span>;
-    const total = (r.prev_leftover ?? 0) + Number(r.qty_received || 0);
-    const over = (Number(r.qty_sold) || 0) + (Number(r.qty_leftover) || 0) > total;
-    return <>{fmtNum(total)} {over && <Badge kind="orange">Falta registar recebido?</Badge>}</>;
+    return fmtNum(totalOf(r));
   }
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const cats = [...new Set(rows.map((r) => r.category))];
+  const visible = rows.map((r, i) => ({ r, i })).filter(({ r }) => (!cat || r.category === cat) && (!search.trim() || norm(r.name).includes(norm(search.trim()))));
+  const overs = rows.filter(isOver);
   const set = (i, k, v) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
 
   async function save(e) {
@@ -52,25 +61,43 @@ function ProductSales() {
       <Loading state={data} />
       {data.data && (
         <form onSubmit={save}>
+          {rows.length > 0 && (
+            <div className="filters">
+              <input type="search" placeholder="Pesquisar produto…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Pesquisar produto" />
+              <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria">
+                <option value="">Todas as categorias</option>
+                {cats.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+          )}
+          {overs.length > 0 && (
+            <p className="over-line">⚠ {overs.length === 1 ? `${overs[0].name} vendeu` : `${overs.length} produtos venderam`} mais do que havia: falta o recebido? <span className="muted">(contorno laranja)</span></p>
+          )}
           {rows.length === 0 ? <p className="card">Ainda não há produtos de venda direta. Em "Stock", edite um produto e marque "Aparece em Vendas".</p> : (
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Produto</th><th>Recebido</th><th>Disponível</th><th>Vendidos</th><th>Sobras</th></tr></thead>
                 <tbody>
-                  {rows.map((r, i) => (
+                  {visible.map(({ r, i }, k) => (
                     <Fragment key={r.product_id}>
-                    {(i === 0 || rows[i - 1].category !== r.category) && (
+                    {(k === 0 || visible[k - 1].r.category !== r.category) && (
                       <tr className="group-row"><th colSpan="5" scope="colgroup">{r.category}</th></tr>
                     )}
                     <tr>
                       <td data-label="Produto"><strong>{r.name}</strong></td>
                       <td data-label="Recebido">
-                        <input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_received} onChange={(e) => set(i, 'qty_received', e.target.value)} placeholder="—" />
-                        {r.from_order && r.qty_received !== '' && <small className="muted"> da encomenda</small>}
+                        {r.made ? <span className="muted">feito no café</span> : (
+                          <span className="recv-cell">
+                            <input className={`qty ${isOver(r) ? 'warn' : ''}`} type="number" min="0" inputMode="numeric" value={r.qty_received} onChange={(e) => set(i, 'qty_received', e.target.value)} placeholder="—"
+                              title={isOver(r) ? 'Vendeu mais do que havia: falta o recebido?' : undefined} aria-label={`Recebido de ${r.name}`} />
+                            {isOver(r) && <span className="warn-icon" title="Vendeu mais do que havia: falta o recebido?" aria-label="Vendeu mais do que havia: falta o recebido?">⚠</span>}
+                            {r.from_order && r.qty_received !== '' && <small className="muted"> da encomenda</small>}
+                          </span>
+                        )}
                       </td>
                       <td data-label="Disponível">{available(r)}</td>
                       <td data-label="Vendidos"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_sold} onChange={(e) => set(i, 'qty_sold', e.target.value)} /></td>
-                      <td data-label="Sobras"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_leftover} onChange={(e) => set(i, 'qty_leftover', e.target.value)} /></td>
+                      <td data-label="Sobras">{r.made ? <span className="muted">—</span> : <input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_leftover} onChange={(e) => set(i, 'qty_leftover', e.target.value)} />}</td>
                     </tr>
                     </Fragment>
                   ))}
@@ -92,6 +119,8 @@ function DishSales() {
   const [rows, setRows] = useState([]);
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
+  const [search, setSearch] = useState('');
+  const [cat, setCat] = useState('');
 
   useEffect(() => {
     if (data.data) setRows([...data.data.rows].sort((a, b) => (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt') || a.name.localeCompare(b.name, 'pt')).map((r) => ({ recipe_id: r.recipe_id, name: r.name, qty_sold: r.qty_sold ?? '' })));
@@ -119,6 +148,18 @@ function DishSales() {
       <Loading state={data} />
       {data.data && (
         <form onSubmit={save}>
+          {rows.length > 0 && (
+            <div className="filters">
+              <input type="search" placeholder="Pesquisar produto…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Pesquisar produto" />
+              <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria">
+                <option value="">Todas as categorias</option>
+                {cats.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+          )}
+          {overs.length > 0 && (
+            <p className="over-line">⚠ {overs.length === 1 ? `${overs[0].name} vendeu` : `${overs.length} produtos venderam`} mais do que havia: falta o recebido? <span className="muted">(contorno laranja)</span></p>
+          )}
           {rows.length === 0 ? <p className="card">Ainda não há receitas. Crie-as em "Planeamento e compras".</p> : (
             <div className="table-wrap">
               <table>

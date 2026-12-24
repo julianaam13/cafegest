@@ -138,7 +138,8 @@ export const fmtEur = (n) => (n === null || n === undefined || n === '' ? '—' 
 export const roleLabel = (role) => (role === 'gerente' ? 'Gerente' : 'Gestor de stock');
 
 export const UNITS = ['un', 'kg', 'g', 'l', 'ml', 'caixa', 'pacote', 'saco', 'garrafa', 'lata', 'ramo'];
-export const DEFAULT_CATEGORIES = ['Mercearia', 'Laticínios', 'Frescos', 'Carnes', 'Charcutaria', 'Bebidas', 'Cafés e bebidas', 'Padaria', 'Pastelaria', 'Congelados', 'Limpeza'];
+// Só comida e bebida: o stock não trata de limpeza nem de embalagens
+export const DEFAULT_CATEGORIES = ['Mercearia', 'Laticínios', 'Frescos', 'Carnes', 'Charcutaria', 'Congelados', 'Padaria', 'Pastelaria', 'Salgados', 'Lanches', 'Feitos no café', 'Cafés', 'Bebidas', 'Águas', 'Cervejas', 'Gelados', 'Chocolates', 'Batata frita de pacote'];
 export const DEFAULT_SEASONS = ['Natal', 'Ano Novo', 'Páscoa', 'Dia dos Namorados', 'Carnaval', 'Santos Populares', 'Dia de Todos os Santos'];
 
 // Menu com uma lista de opções + "Outro…", que abre um campo para escrever uma nova.

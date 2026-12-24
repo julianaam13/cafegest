@@ -127,7 +127,9 @@ tr.warn td { background: color-mix(in srgb, var(--orange) 12%, transparent); }
 .entry input[type=number] { width: 4.5rem; }
 
 /* Estatísticas */
-.stat-row { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: .6rem; align-items: center; padding: .25rem 0; }
+.stat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 6.5rem; gap: .6rem; align-items: center; padding: .25rem 0; }
+.stat-row > :last-child { text-align: right; white-space: nowrap; }
+.stat-row.wide-num { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 10rem; }
 .bar { height: 10px; background: var(--bg); border-radius: 99px; overflow: hidden; }
 .bar-fill { height: 100%; background: var(--blue); border-radius: 99px; }
 .bar-fill.gray { background: var(--gray); }
@@ -409,7 +411,8 @@ input.invalid { border-color: var(--red); outline-color: var(--red); }
 /* ---- Receitas ---- */
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--bg); }
-.row-title { font-weight: 700; text-align: left; }
+.row-title { font-weight: 700; text-align: left; color: inherit; text-decoration: none; }
+.row-title:hover { text-decoration: none; }
 .recipe-stats { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: .4rem 0 1rem; }
 .recipe-stats > div { display: flex; flex-direction: column; }
 .recipe-stats strong { font-size: 1.25rem; }
@@ -440,3 +443,54 @@ details.collapsible[open] > summary { margin-bottom: .6rem; }
 .season-hist { color: var(--muted); }
 .season-hist strong { color: var(--text); }
 .season-why { margin: .5rem 0 0; padding: .45rem .6rem; background: var(--bg); border-radius: 8px; }
+
+/* Receita: doses do plano */
+.doses-box { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .6rem .8rem; margin: .4rem 0 .8rem; background: var(--bg); border-radius: 8px; }
+.doses-box .entry { margin: 0; }
+.when-box { display: flex; flex-direction: column; gap: .4rem; padding: .7rem .8rem; margin-top: .8rem; border: 1px solid var(--line); border-radius: 8px; }
+.when-box input[type=date] { max-width: 12rem; }
+/* Compras e Encomendas */
+.missing-line { display: block; padding: .6rem .9rem; margin-bottom: 1rem; border: 1px solid var(--orange, #d97706); border-radius: 10px; color: var(--text); text-decoration: none; font-weight: 600; }
+.missing-line:hover { background: var(--card); }
+.request-note { color: var(--blue); margin-top: .15rem; }
+.request-note .link { margin-left: .5rem; }
+.actions.right { justify-content: flex-end; margin-top: .4rem; }
+/* Links de "ir para" (notificações, assistente, avisos): brancos, sublinhados, com seta */
+.toast a, .alert a, .bubble a, .go-inline, a.row-link, .card-link { color: var(--text); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.toast a:hover, .alert a:hover, .bubble a:hover, .go-inline:hover { opacity: .85; }
+.bubble .link, .toast .link, .chat .link { color: var(--text); font-weight: 600; }
+
+/* Início: atalhos com o texto numa linha e centrado; stock com 3 cartões da mesma altura */
+.shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+.shortcuts .btn { display: flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; min-height: 3rem; }
+.dash.equal { align-items: stretch; }
+.dash.equal > .card { height: 100%; }
+.today-group .list.plain > li { border-bottom: 0; }
+.today-group .list.plain > li + li { border-top: 1px solid var(--line); }
+/* Stock: todas as linhas com a mesma altura e tudo centrado na vertical */
+.stock-table td { vertical-align: middle; height: 3.1rem; padding-top: .35rem; padding-bottom: .35rem; }
+.stock-table .level-select { height: 1.9rem; line-height: 1; margin: 0; vertical-align: middle; }
+.stock-table .qty-cell { height: 1.9rem; }
+.filters .spacer { flex: 1; }
+.check-note { margin: .1rem 0 0 2.2rem; }
+.confirm-bar .alert { margin-bottom: .5rem; }
+/* Vendas: falta o recebido */
+.over-line { margin: 0 0 .7rem; padding: .5rem .8rem; border-left: 3px solid var(--orange); background: var(--card); border-radius: 6px; }
+input.qty.warn { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+.recv-cell { display: inline-flex; align-items: center; gap: .35rem; }
+.warn-icon { color: var(--orange); font-weight: 700; }
+
+.grid2.same { align-items: stretch; }
+.grid2.same > .card { height: 100%; }
+.subtabs { display: flex; gap: .3rem; margin: 0 0 .8rem; }
+.subtabs-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; margin-bottom: .8rem; }
+.more-btn { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--line); padding: 0; font-weight: 700; line-height: 1; }
+.season-sup { display: flex; align-items: center; gap: .4rem; margin-top: .4rem; }
+.season-sup select { flex: 1; }
+/* Fornecedores: todos os cartões com a mesma altura (o do supermercado não fica mais pequeno) */
+.suppliers-grid { align-items: stretch; }
+.supplier-card { display: flex; flex-direction: column; height: 100%; margin: 0; }
+.supplier-card .supplier-actions { margin-top: auto; }
+.supplier-shop { min-height: 4.6em; }
+.stock-table td { white-space: nowrap; }
+.see-all, .link.small-text { color: var(--text); }

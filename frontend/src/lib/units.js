@@ -13,10 +13,15 @@ export function displayUnit(n, unit) {
   return { unit, factor: 1 };
 }
 
+// Plural das unidades que são palavras: 1 caixa, 2 caixas; 1 garrafa, 3 garrafas
+const PLURAL = { caixa: 'caixas', lata: 'latas', garrafa: 'garrafas', pacote: 'pacotes', saco: 'sacos', ramo: 'ramos', embalagem: 'embalagens', barril: 'barris' };
+export const unitLabel = (unit, n) => (Math.abs(Number(n)) !== 1 && PLURAL[unit] ? PLURAL[unit] : unit);
+
 export function fmtQty(n, unit) {
   if (n === null || n === undefined || n === '') return '';
   const d = displayUnit(n, unit);
-  return `${num(Number(n) * d.factor)}${d.unit ? ` ${d.unit}` : ''}`.trim();
+  const v = Number(n) * d.factor;
+  return `${num(v)}${d.unit ? ` ${unitLabel(d.unit, v)}` : ''}`.trim();
 }
 
 // Valor escrito na unidade de apresentação -> unidade base (200 g -> 0,2 kg)

@@ -22,15 +22,21 @@ export default function Suppliers() {
       <Notice kind="info">{msg}</Notice>
       <Loading state={list} />
       {list.data && (
-        <div className="grid">
+        <div className="grid suppliers-grid">
           {list.data.length === 0 && <p className="muted">Ainda não há fornecedores.</p>}
           {list.data.map((s) => (
-            <section className="card" key={s.id}>
+            <section className="card supplier-card" key={s.id}>
               <h2>{s.name} <Badge kind={s.kind === 'compra' ? 'orange' : 'blue'}>{s.kind === 'compra' ? 'Compra' : 'Encomenda'}</Badge></h2>
-              <p>Tel.: {s.phone || '—'}<br />Email: {s.email || '—'}</p>
-              <p><strong>Entregas:</strong> {s.delivery_days || '—'}{s.delivery_hours ? ` (${s.delivery_hours})` : ''}</p>
+              {s.kind === 'compra' && !s.phone && !s.email && !s.delivery_days ? (
+                <p className="muted supplier-shop">Compras feitas na loja: sem encomendas, contactos nem dias de entrega.<br />Os produtos vão para a lista de compras e para a checklist.</p>
+              ) : (
+                <>
+                  <p>Tel.: {s.phone || '—'}<br />Email: {s.email || '—'}</p>
+                  <p><strong>Entregas:</strong> {s.delivery_days || '—'}{s.delivery_hours ? ` (${s.delivery_hours})` : ''}</p>
+                </>
+              )}
               <p className="muted">{s.n_products} produto(s) associado(s){s.notes ? ` · ${s.notes}` : ''}</p>
-              <div className="actions">
+              <div className="actions supplier-actions">
                 <button className="btn small" onClick={() => setEditing(s)}>Editar</button>
                 {can('suppliers:delete') && <button className="btn small danger" onClick={() => remove(s)}>Apagar</button>}
               </div>

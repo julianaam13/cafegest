@@ -136,7 +136,9 @@ export function productFlows(bot) {
   // Criar: categoria, unidade, controlo, fornecedor, prazo, mínimo e stock inicial -> resumo -> confirmar
   function createProduct(name) {
     guard(async () => {
-      const [cats, sups] = await Promise.all([get('/products/categories').catch(() => []), get('/suppliers').catch(() => [])]);
+      const [cats, allSups] = await Promise.all([get('/products/categories').catch(() => []), get('/suppliers').catch(() => [])]);
+      // O gestor de stock só cria produtos do supermercado (os de encomenda são do gerente)
+      const sups = allSups.filter((s) => can('orders:create') || s.kind === 'compra');
       const p = { name };
       const categories = [...new Set([...DEFAULT_CATEGORIES, ...cats])];
       const summary = () => [

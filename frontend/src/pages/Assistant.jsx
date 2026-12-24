@@ -243,7 +243,7 @@ export default function Assistant() {
     ask({ kind: 'custom', render: () => (
       <PlanDays rec={rec} doses={doses}
         onCancel={() => { setStep(null); say('Cancelar', 'user'); again('Não acrescentei ao plano.'); }}
-        onDone={(text) => { setStep(null); say('Confirmar', 'user'); again(text, [['Ver o plano', () => { say(<Link to="/planeamento">Abrir o planeamento →</Link>); again('Mais alguma coisa?'); }]]); }} />
+        onDone={(text) => { setStep(null); say('Confirmar', 'user'); again(text, [['Ver o plano', () => { say(<Link to="/planeamento" className="go-inline">Abrir o planeamento ›</Link>); again('Mais alguma coisa?'); }]]); }} />
     ) });
   }
 
@@ -288,13 +288,18 @@ export default function Assistant() {
         can('plan:write') ? get('/plans/dose-suggestions').then((r) => r.suggestions).catch(() => []) : Promise.resolve([]),
       ]);
       const lines = [];
-      lines.push(a.to_order_count ? `${a.to_order_count} encomenda(s) por fazer${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
-      lines.push(a.low.length ? `Stock baixo: ${a.low.map((p) => p.name).join(', ')}.` : 'Nenhum produto abaixo do mínimo.');
-      lines.push((a.shelf || []).length ? `Prazo ultrapassado: ${a.shelf.map((p) => p.name).join(', ')}.` : 'Nenhum produto com o prazo ultrapassado.');
+      const manager = can('orders:read');
+      if (manager) lines.push(a.to_order_count ? `${a.to_order_count} produto(s) por encomendar${a.pending_count ? `, ${a.pending_count} encomenda(s) por fazer ao fornecedor` : ''}${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
+      else lines.push(a.to_buy_count ? `${a.to_buy_count} compra(s) por fazer no supermercado.` : 'Nada para comprar.');
+      lines.push(a.low.length ? `Stock baixo (hoje e amanhã): ${a.low.map((p) => p.name).join(', ')}.` : 'Nada em falta para hoje e amanhã.');
+      if (manager) lines.push((a.shelf || []).length ? `Prazo ultrapassado: ${a.shelf.map((p) => p.name).join(', ')}.` : 'Nenhum produto com o prazo ultrapassado.');
       if (can('plan:write')) lines.push(sugg.length ? `${sugg.length} prato(s) com doses a rever pelas vendas.` : 'As doses planeadas estão de acordo com as vendas.');
-      say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}><Link to="/encomendas">Encomendas</Link> · <Link to="/planeamento">Lista de compras</Link></div></>);
+      say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}>
+        {manager && <><Link to="/encomendas" className="go-inline">Encomendas ›</Link> · </>}
+        <Link to={manager ? '/lista-compras' : '/compras'} className="go-inline">{manager ? 'Lista de compras ›' : 'Checklist de compras ›'}</Link>
+      </div></>);
       again('Mais alguma coisa?', [
-        ...(a.to_order_count || a.waiting_count ? [['Tratar das encomendas', order.orderMenu]] : []),
+        ...(manager && (a.to_order_count || a.pending_count || a.waiting_count) ? [['Tratar das encomendas', order.orderMenu]] : []),
         ...(sugg.length ? [['Ver sugestões de doses', plan.suggestionsFlow]] : []),
       ]);
     });

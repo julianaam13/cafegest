@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { get, post } from '../api.js';
+import { get } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Loading, PageHead, fmtNum, mondayOf, todayLocal, useLoad, Notice } from '../ui.jsx';
+import { Loading, PageHead, fmtNum, mondayOf, todayLocal, useLoad } from '../ui.jsx';
 import { dayShort } from '../lib/recipeTools.jsx';
 import { fmtQty } from '../lib/units.js';
 import { createQueue } from '../lib/offlineQueue.js';
@@ -72,32 +72,17 @@ function TodayCard({ plan, withItems }) {
   );
 }
 
-function ShelfCard({ a, onLoss, canLoss }) {
-  return (
-    <section className="card">
-      <h2>Prazo ultrapassado <span className="count">{a.shelf.length}</span></h2>
-      <Rows list={a.shelf} empty="Nenhum produto com o prazo ultrapassado." render={(p) => (
-        <li key={p.id} className="shelf-row">
-          <Link to={stockLink(p.name)} className="shelf-text">
-            <strong>{p.name}</strong> <span className="muted">· {p.shelf.status === 'passou' ? `há ${p.shelf.age} dias` : 'último dia'} · {fmtQty(p.qty, p.unit)}</span>
-          </Link>
-          {p.shelf.status === 'passou' && canLoss && <button className="btn small" onClick={() => onLoss(p)}>Perda</button>}
-        </li>
-      )} />
-    </section>
-  );
-}
-
+// Stock baixo = urgente: o que não chega para hoje e amanhã (segundo o plano), ou abaixo do mínimo se não está no plano
 function LowCard({ a, title = 'Stock baixo', link }) {
+  const why = (p) => (p.level ? LEVEL_TXT[p.level]
+    : p.reason === 'plano' ? `falta ${fmtQty(p.missing, p.unit)} p/ hoje e amanhã` : `${fmtQty(p.qty, p.unit)} / mín. ${fmtQty(p.min_qty, p.unit)}`);
   return (
     <section className="card">
       <h2>{title} <span className="count">{a.low.length}</span> {link}</h2>
-      <Rows list={a.low} empty="Tudo acima do mínimo." render={(p) => (
-        <GoRow key={p.id} to={stockLink(p.name)} side={
-          <span className="muted">{p.level ? LEVEL_TXT[p.level] : `${fmtQty(p.qty, p.unit)} / mín. ${fmtQty(p.min_qty, p.unit)}`}</span>
-        }>
+      <Rows list={a.low} empty="Nada em falta para hoje e amanhã." render={(p) => (
+        <GoRow key={p.id} to={stockLink(p.name)} side={<span className="muted">{why(p)}</span>}>
           {p.name}
-          {p.supplier_name && <small className="muted">{p.supplier_kind === 'compra' ? 'Compra' : 'Encomenda'} · {p.supplier_name}</small>}
+          <small className="muted">{p.incoming > 0 ? `já encomendado: ${fmtQty(p.incoming, p.unit)}` : p.supplier_name ? `${p.supplier_kind === 'compra' ? 'Compra' : 'Encomenda'} · ${p.supplier_name}` : 'Compra'}</small>
         </GoRow>
       )} />
     </section>
@@ -109,34 +94,22 @@ export default function Dashboard() {
   const manager = can('orders:create');
   const week = mondayOf(todayLocal());
   const alerts = useLoad(() => get('/alerts'));
-  const plan = useLoad(() => get(`/plans/${week}${manager ? '' : '?with=items'}`), [week]);
-  const [msg, setMsg] = useState('');
-  const [kind, setKind] = useState('success');
+  const plan = useLoad(() => get(`/plans/${week}?with=items`), [week]);
   const a = alerts.data;
-
-  async function loss(p) {
-    if (!window.confirm(`Registar a perda de ${fmtQty(p.qty, p.unit)} de ${p.name}?`)) return;
-    try {
-      await post(`/products/${p.id}/movements`, { type: 'perda', qty: p.qty, note: 'Prazo ultrapassado' });
-      setKind('success'); setMsg(`${p.name}: perda registada.`);
-      alerts.reload();
-    } catch (e) { setKind('error'); setMsg(e.message); }
-  }
 
   return (
     <>
       <PageHead title={`Olá, ${user.name.split(' ')[0]}`} />
-      <Notice kind={kind}>{msg}</Notice>
-      {manager ? <ManagerHome a={a} alerts={alerts} plan={plan} onLoss={loss} /> : <StockHome a={a} alerts={alerts} plan={plan} onLoss={loss} week={week} />}
+      {manager ? <ManagerHome a={a} alerts={alerts} plan={plan} /> : <StockHome a={a} alerts={alerts} plan={plan} week={week} />}
     </>
   );
 }
 
-function ManagerHome({ a, alerts, plan, onLoss }) {
-  const { can } = useAuth();
+function ManagerHome({ a, alerts, plan }) {
   const doses = useLoad(() => get('/plans/dose-suggestions'));
   const orders = useLoad(() => get('/orders?status=encomendado'));
   const sugg = doses.data?.suggestions || [];
+  const missing = a ? a.to_order.flatMap((g) => g.items.map((i) => ({ ...i, supplier_name: g.supplier_name }))) : [];
   return (
     <>
       <div className="shortcuts">
@@ -148,16 +121,29 @@ function ManagerHome({ a, alerts, plan, onLoss }) {
       <Loading state={alerts} />
       {a && (
         <div className="dash">
-          <TodayCard plan={plan} />
-          <div className="dash-stack">
-            <section className="card">
-              <h2>Por encomendar <span className="count">{a.to_order_count}</span> <Link to="/encomendas" className="go-all">Encomendas</Link></h2>
-              <Rows list={a.to_order} empty="Nada por encomendar." render={(o) => (
-                <GoRow key={o.id} to="/encomendas" side={<span className="muted">{fmtQty(o.qty, o.unit)}{o.supplier_name ? ` · ${o.supplier_name}` : ''}</span>}>
-                  {o.item_name}
+          <TodayCard plan={plan} withItems />
+          <section className="card">
+            <h2>Ajustar doses <span className="count">{sugg.length}</span> <Link to="/assistente?fluxo=doses" className="go-all">Rever no assistente</Link></h2>
+            <Loading state={doses} />
+            {doses.data && (
+              <Rows list={sugg} empty="As doses planeadas estão de acordo com as vendas." render={(x) => (
+                <GoRow key={`${x.date}-${x.recipe_id}`} to={`/planeamento?semana=${x.date}`} side={<span className="muted">{x.planned} → <strong>{x.suggested}</strong></span>}>
+                  {x.name}
+                  <small className="muted">{dayShort(x.date)} · {x.reason === 'sobra' ? `vende ~${fmtNum(x.avg_sold)}` : x.reason === 'esgotou' ? `esgotou ${x.sold_out}x` : `vende tudo (~${fmtNum(x.avg_sold)})`}</small>
                 </GoRow>
               )} />
-              {a.to_order_count > a.to_order.length && <p className="muted small-text">… e mais {a.to_order_count - a.to_order.length} em Encomendas.</p>}
+            )}
+          </section>
+          <div className="dash-stack">
+            <LowCard a={a} link={<Link to="/lista-compras" className="go-all">Lista de compras</Link>} />
+            <section className="card">
+              <h2>Por encomendar <span className="count">{a.to_order_count}</span> <Link to="/encomendas" className="go-all">Encomendas</Link></h2>
+              {a.pending_count > 0 && <p className="small-text"><strong>{a.pending_count} encomenda(s) por fazer ao fornecedor.</strong></p>}
+              <Rows list={missing} empty="Nada por encomendar." render={(o) => (
+                <GoRow key={o.product_id} to="/encomendas" side={<span className="muted">{o.qty == null ? o.level : fmtQty(o.qty, o.unit)} · {o.supplier_name}</span>}>
+                  {o.name}
+                </GoRow>
+              )} />
             </section>
             <section className="card">
               <h2>A chegar <span className="count">{orders.data?.length ?? 0}</span></h2>
@@ -172,28 +158,15 @@ function ManagerHome({ a, alerts, plan, onLoss }) {
               )}
             </section>
           </div>
-          <LowCard a={a} link={<Link to="/planeamento?tab=compras" className="go-all">Lista de compras</Link>} />
-          <ShelfCard a={a} onLoss={onLoss} canLoss={can('stock:write')} />
-          <section className="card">
-            <h2>Ajustar doses <span className="count">{sugg.length}</span> <Link to="/assistente?fluxo=doses" className="go-all">Rever no assistente</Link></h2>
-            <Loading state={doses} />
-            {doses.data && (
-              <Rows list={sugg} empty="As doses planeadas estão de acordo com as vendas." render={(x) => (
-                <GoRow key={`${x.date}-${x.recipe_id}`} to={`/planeamento?semana=${x.date}`} side={<span className="muted">{x.planned} → <strong>{x.suggested}</strong></span>}>
-                  {x.name}
-                  <small className="muted">{dayShort(x.date)} · {x.reason === 'sobra' ? `vende ~${fmtNum(x.avg_sold)}` : x.reason === 'esgotou' ? `esgotou ${x.sold_out}x` : `vende tudo (~${fmtNum(x.avg_sold)})`}</small>
-                </GoRow>
-              )} />
-            )}
-          </section>
         </div>
       )}
     </>
   );
 }
 
-// Início do gestor de stock: compras por fazer, por sincronizar, alertas dos produtos de compra e o plano de hoje
-function StockHome({ a, alerts, plan, onLoss, week }) {
+// Início do gestor de stock: compras por fazer (com as por sincronizar), stock baixo e o plano de hoje,
+// os três com a mesma altura
+function StockHome({ a, alerts, plan, week }) {
   const shopping = useLoad(() => get(`/shopping-list?week=${week}`), [week]);
   const pending = useMemo(() => createQueue(window.localStorage).pending().length, []);
   const buy = shopping.data ? [...shopping.data.items, ...(shopping.data.restock || [])].filter((l) => l.supplier_kind !== 'encomenda') : [];
@@ -206,20 +179,22 @@ function StockHome({ a, alerts, plan, onLoss, week }) {
         <Link to="/assistente" className="btn">Assistente</Link>
       </div>
       <Loading state={alerts} />
-      <div className="dash">
+      <div className="dash equal">
         <section className="card">
           <h2>Compras por fazer <span className="count">{buy.length}</span> <Link to="/compras" className="go-all">Checklist</Link></h2>
-          {pending > 0 && <p><strong>{pending} compra(s) por sincronizar.</strong> <Link to="/compras">Sincronizar</Link></p>}
+          {pending > 0 && <p><strong>{pending} compra(s) por sincronizar.</strong> <Link to="/compras" className="go-inline">Sincronizar ›</Link></p>}
           <Loading state={shopping} />
           {shopping.data && (
             <Rows list={buy} empty="Nada para comprar." render={(l) => (
-              <GoRow key={l.product_id} to="/compras" side={<span className="muted">{fmtQty(l.to_buy, l.unit)}</span>}>{l.name}</GoRow>
+              <GoRow key={l.product_id} to="/compras" side={<span className="muted">{l.to_buy == null ? (l.level === 'acabou' ? 'acabou' : 'pouco') : fmtQty(l.to_buy, l.unit)}</span>}>
+                {l.name}
+                {l.request && <small className="muted">Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}</small>}
+              </GoRow>
             )} />
           )}
         </section>
+        {a ? <LowCard a={a} title="Stock baixo (compras)" /> : <section className="card" />}
         <TodayCard plan={plan} withItems />
-        {a && <LowCard a={a} title="Stock baixo (compras)" />}
-        {a && <ShelfCard a={a} onLoss={onLoss} canLoss />}
       </div>
     </>
   );

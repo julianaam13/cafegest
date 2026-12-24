@@ -58,9 +58,7 @@ export default function Stock() {
 
   return (
     <>
-      <PageHead title="Stock">
-        <button className="btn primary" onClick={() => setEditing({})}>+ Novo produto</button>
-      </PageHead>
+      <PageHead title="Stock" />
       <Notice kind="info">{msg}</Notice>
 
       <div className="filters">
@@ -70,12 +68,14 @@ export default function Stock() {
           {allCategories.map((c) => <option key={c}>{c}</option>)}
         </select>
         <label className="check"><input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} /> Só stock baixo</label>
+        <span className="spacer" />
+        <button className="btn primary" onClick={() => setEditing({})}>+ Novo produto</button>
       </div>
 
       <Loading state={products} />
       {products.data && (
         <div className="table-wrap">
-          <table>
+          <table className="stock-table">
             <thead>
               <tr><th>Produto</th><th>Categoria</th><th className="num">Quantidade</th><th className="num">Mínimo</th>{can('costs:read') && <th className="num">Custo médio</th>}<th>Prazo</th><th>Fornecedor</th><th /></tr>
             </thead>
@@ -86,7 +86,7 @@ export default function Stock() {
                   <td data-label="Produto"><strong>{p.name}</strong></td>
                   <td data-label="Categoria">{p.category}</td>
                   <td data-label="Quantidade" className="num">
-                    {p.track_mode === 'nivel' ? (
+                    {p.track_mode === 'sem_stock' ? <span className="muted">só vendas</span> : p.track_mode === 'nivel' ? (
                       <span className="qty-cell">
                         <span className="qty-flag">{p.low && <Badge kind="red">Baixo</Badge>}</span>
                         <select className={`level-select ${p.stock_level}`} value={p.stock_level} onChange={(e) => setLevel(p, e.target.value)} aria-label={`Nível de ${p.name}`}>
@@ -100,7 +100,7 @@ export default function Stock() {
                       </span>
                     )}
                   </td>
-                  <td data-label="Mínimo" className="num">{p.track_mode === 'nivel' ? '—' : fmtQty(p.min_qty, p.unit)}</td>
+                  <td data-label="Mínimo" className="num">{p.track_mode !== 'quantidade' ? '—' : fmtQty(p.min_qty, p.unit)}</td>
                   {can('costs:read') && <td data-label="Custo médio" className="num">{p.unit_cost == null ? '—' : `${fmtEur(p.unit_cost)}/${p.unit}`}</td>}
                   <td data-label="Prazo">
                     {p.shelf_days ? <>dura {p.shelf_days} d{p.last_delivery ? <small className="muted"> · entrega {fmtDate(p.last_delivery)}</small> : null} {p.shelf?.status === 'passou' && <Badge kind="red">Passou o prazo</Badge>}{p.shelf?.status === 'ultimo_dia' && <Badge kind="orange">Último dia</Badge>}</> : '—'}
@@ -108,13 +108,13 @@ export default function Stock() {
                   <td data-label="Fornecedor">{p.supplier_name || '—'}</td>
                   <td className="row-actions">
                     <span className="row-actions-slot">
-                      {p.track_mode !== 'nivel' && <button className="btn small primary" onClick={() => setMoving(p)}>Registar</button>}
+                      {p.track_mode === 'quantidade' && <button className="btn small primary" onClick={() => setMoving(p)}>Registar</button>}
                     </span>
                     <RowMenu items={[
-                      p.track_mode !== 'nivel' && { label: 'Histórico', onClick: () => setHistory(p) },
+                      p.track_mode === 'quantidade' && { label: 'Histórico', onClick: () => setHistory(p) },
                       canEditProduct(can, p) && { label: 'Editar', onClick: () => setEditing(p) },
-                      can('orders:create') && p.track_mode !== 'nivel' && { label: 'Corrigir último preço', onClick: () => setPricing(p) },
-                      can('stock:delete') && { label: 'Apagar', danger: true, onClick: () => remove(p) },
+                      canEditProduct(can, p) && p.track_mode === 'quantidade' && { label: 'Corrigir último preço', onClick: () => setPricing(p) },
+                      canEditProduct(can, p) && { label: 'Apagar', danger: true, onClick: () => remove(p) },
                     ]} />
                   </td>
                 </tr>
@@ -188,13 +188,14 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
           <select value={f.track_mode} onChange={set('track_mode')}>
             <option value="quantidade">Por quantidade (kg, l, unidades…)</option>
             <option value="nivel">Por nível: há / pouco / acabou (sal, açúcar…)</option>
+            <option value="sem_stock">Sem stock: feito no café, só vendas (tosta mista…)</option>
           </select>
         </Field>
         <div className="form-grid">
-          {f.track_mode === 'quantidade' && <Field label="Quantidade mínima"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} /></Field>}
+          {f.track_mode === 'quantidade' && <Field label="Mínimo extra (além do que o plano precisa)"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} placeholder="ex.: 1 na despensa, 0 na carne" /></Field>}
           {(can('orders:create') || isNew) && f.track_mode === 'quantidade' && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
           {isNew && f.track_mode === 'quantidade' && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
-          <Field label="Qtd. habitual de encomenda"><input inputMode="decimal" value={f.order_qty} onChange={set('order_qty')} placeholder="opcional" /></Field>
+
           <Field label="Fornecedor">
             <select value={f.supplier_id} onChange={set('supplier_id')}>
               <option value="">— nenhum —</option>

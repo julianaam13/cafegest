@@ -50,7 +50,7 @@ export function supplierFlows(bot) {
         {s.notes && <li>Notas: {s.notes}</li>}
         <li>Produtos: {s.n_products ?? 0}</li>
       </ul>
-      <Link to="/fornecedores">Ver na página de fornecedores →</Link>
+      <Link to="/fornecedores" className="go-inline">Ver na página de fornecedores ›</Link>
     </>);
     if (!write()) return again('Mais alguma coisa?', [['Ver outro fornecedor', supplierFlow]]);
     const opts = [

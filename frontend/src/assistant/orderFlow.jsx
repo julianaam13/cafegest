@@ -32,7 +32,7 @@ export function orderFlows(bot) {
       const list = await openOrders();
       say(list.length ? <>
         <ul className="plain">{list.map((o) => <li key={o.id}>{orderLabel(o)}</li>)}</ul>
-        <Link to="/encomendas">Ver na página de encomendas →</Link>
+        <Link to="/encomendas" className="go-inline">Ver na página de encomendas ›</Link>
       </> : 'Não há encomendas em curso.');
       again('Mais alguma coisa?', [['Encomendas', orderMenu]]);
     });
@@ -41,7 +41,10 @@ export function orderFlows(bot) {
   // ----- Criar: produto (ou item avulso) -> quantidade -> resumo -> confirmar -----
   function createOrder() {
     h.askText('Que produto quer encomendar? Escreva parte do nome.', { maxLength: 50, extra: [['Voltar', orderMenu]], onAnswer: (term) => guard(async () => {
-      const list = await get(`/products?search=${encodeURIComponent(term)}`);
+      // só produtos de fornecedores de encomenda (o supermercado vai para a lista de compras)
+      const all = await get(`/products?search=${encodeURIComponent(term)}`);
+      const list = all.filter((p) => p.supplier_kind === 'encomenda');
+      if (!list.length && all.length) say(`${all[0].name} é do supermercado: não se encomenda, vai para a lista de compras.`);
       const { exact, similar } = findByName(list, term);
       const found = exact ? [exact, ...similar] : similar;
       say(found.length ? 'Qual destes?' : 'Não encontrei nenhum produto com esse nome.');
@@ -64,7 +67,7 @@ export function orderFlows(bot) {
     function confirmOrder(n) {
       h.confirm(`Encomendar ${fmtQty(n, item.unit)} de ${item.name}${item.supplier ? ` (${item.supplier})` : ''}?`, () => guard(async () => {
         await post('/orders', { items: [{ product_id: item.product_id, item_name: item.item_name, qty: n, unit: item.unit }] });
-        say(<>Encomenda criada: {fmtQty(n, item.unit)} de {item.name}. Fica "por encomendar" até alguém contactar o fornecedor. <Link to="/encomendas">Ir para encomendas →</Link></>);
+        say(<>Encomenda criada: {fmtQty(n, item.unit)} de {item.name}. Fica "por encomendar" até alguém contactar o fornecedor. <Link to="/encomendas" className="go-inline">Ir para encomendas ›</Link></>);
         again('Mais alguma coisa?', [['Fazer outra encomenda', createOrder]]);
       }), () => orderMenu(), 'Encomendar');
     }

@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { get } from '../api.js';
 import { Bar, Badge, Loading, PageHead, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, todayLocal, useLoad } from '../ui.jsx';
+import { fmtQty } from '../lib/units.js';
 
 const RANGES = [[7, '7 dias'], [30, '30 dias'], [60, '60 dias'], [0, 'Tudo']];
 const EVOLUTION = [['week', 'Por semana'], ['weekday', 'Por dia da semana'], ['month', 'Por mês'], ['day', 'Por dia']];
-const TABS = [['vendas', 'Vendas'], ['pratos', 'Pratos e lucro'], ['custos', 'Custos']];
+const TABS = [['vendas', 'Vendas'], ['lucro', 'Lucro por prato'], ['pratos', 'Pratos vendidos'], ['custos', 'Custos']];
 const FIRST_DAY = '2000-01-01'; // "Tudo"
 
 export default function Stats() {
@@ -26,7 +27,8 @@ export default function Stats() {
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>)}
       </div>
       {tab === 'vendas' && <Sales from={from} to={to} />}
-      {tab === 'pratos' && <Profit from={from} to={to} />}
+      {tab === 'lucro' && <Profit from={from} to={to} />}
+      {tab === 'pratos' && <DishesSold from={from} to={to} />}
       {tab === 'custos' && <Costs />}
     </>
   );
@@ -37,7 +39,7 @@ function TopList({ list, render, empty, onAll }) {
   if (!list.length) return <p className="muted">{empty}</p>;
   return (
     <>
-      {list.slice(0, 5).map(render)}
+      {list.slice(0, 8).map(render)}
       {onAll && <button className="link see-all" onClick={onAll}>Ver todos ›</button>}
     </>
   );
@@ -63,7 +65,7 @@ function Sales({ from, to }) {
       {d && d.products.length === 0 && <p className="card">Sem vendas de produtos registadas neste intervalo.</p>}
       {d && d.products.length > 0 && (
         <>
-          <div className="grid2">
+          <div className="grid2 same">
             <section className="card">
               <h2>Mais vendidos</h2>
               <TopList list={d.top} onAll={all} empty="—" render={(p) => <div className="stat-row" key={p.product_id}><span>{p.name}</span><Bar value={p.sold} max={maxSold} /><strong>{p.sold}</strong></div>} />
@@ -92,7 +94,7 @@ function Sales({ from, to }) {
               </div>
             </div>
             {series.map((x) => (
-              <div className="stat-row" key={x.key}>
+              <div className="stat-row wide-num" key={x.key}>
                 <span>{x.label}</span>
                 <Bar value={x.sold} max={maxSeries} />
                 <span><strong>{x.sold}</strong> vend.{x.leftover !== undefined && ` · ${x.leftover} sobras`}</span>
@@ -164,34 +166,49 @@ function Profit({ from, to }) {
   );
 }
 
-// Custo médio de cada ingrediente, gasto por fornecedor e consumo por semana (antes na página de receitas)
+// Custos, em dois separadores: consumo por semana (quanto se gasta de cada ingrediente e quanto custa) e
+// custo médio de cada ingrediente (com pesquisa). Por baixo, o gasto por fornecedor.
 function Costs() {
+  const [sub, setSub] = useState('consumo');
+  const [q, setQ] = useState('');
   const state = useLoad(() => get('/stats/costs'), []);
   const weekly = useLoad(() => get('/recipes/weekly-needs'), []);
   const d = state.data;
-  const withCost = d ? d.products.filter((p) => p.unit_cost !== null) : [];
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const match = (name) => !q.trim() || norm(name).includes(norm(q.trim()));
+  const withCost = d ? d.products.filter((p) => p.unit_cost !== null && match(p.name)) : [];
   return (
     <>
-      <section className="card">
-        <h2>Custo médio dos ingredientes</h2>
-        <Loading state={state} />
-        {d && (withCost.length === 0 ? <p className="muted">Ainda sem custos. Indique o custo no produto (Stock, Editar) ou o preço ao receber uma encomenda.</p> : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Ingrediente</th><th>Fornecedor</th><th className="num">Custo médio</th><th className="num">Último preço</th></tr></thead>
-              <tbody>
-                {withCost.map((p) => (
-                  <tr key={p.id}>
-                    <td data-label="Ingrediente">{p.name}</td><td data-label="Fornecedor">{p.supplier_name || '—'}</td>
-                    <td data-label="Custo médio" className="num">{fmtEur(p.unit_cost)} / {p.unit}</td>
-                    <td data-label="Último preço" className="num">{p.last_price === null ? '—' : `${fmtEur(p.last_price)} / ${p.unit}`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-      </section>
+      <div className="subtabs-row">
+        <div className="seg-buttons" role="group" aria-label="Custos">
+          <button className={`btn small ${sub === 'consumo' ? 'active' : ''}`} aria-pressed={sub === 'consumo'} onClick={() => setSub('consumo')}>Consumo por semana</button>
+          <button className={`btn small ${sub === 'medio' ? 'active' : ''}`} aria-pressed={sub === 'medio'} onClick={() => setSub('medio')}>Custo médio</button>
+        </div>
+        <input type="search" placeholder="Pesquisar ingrediente…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Pesquisar ingrediente" />
+      </div>
+      {sub === 'consumo' && <WeeklyNeeds state={weekly} match={match} />}
+      {sub === 'medio' && (
+        <section className="card">
+          <h2>Custo médio dos ingredientes</h2>
+          <Loading state={state} />
+          {d && (withCost.length === 0 ? <p className="muted">{q ? 'Nenhum ingrediente com esse nome.' : 'Ainda sem custos.'}</p> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Ingrediente</th><th>Fornecedor</th><th className="num">Custo médio</th><th className="num">Último preço</th></tr></thead>
+                <tbody>
+                  {withCost.map((p) => (
+                    <tr key={p.id}>
+                      <td data-label="Ingrediente">{p.name}</td><td data-label="Fornecedor">{p.supplier_name || '—'}</td>
+                      <td data-label="Custo médio" className="num">{fmtEur(p.unit_cost)} / {p.unit}</td>
+                      <td data-label="Último preço" className="num">{p.last_price === null ? '—' : `${fmtEur(p.last_price)} / ${p.unit}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </section>
+      )}
       {d?.suppliers.length > 0 && (
         <section className="card">
           <h2>Gasto por fornecedor</h2>
@@ -207,44 +224,68 @@ function Costs() {
           </div>
         </section>
       )}
-      <WeeklyNeeds state={weekly} />
     </>
+  );
+}
+
+// Pratos vendidos: em média por dia em que o prato é servido e por semana (só contam as semanas em que teve vendas,
+// por isso uma semana sem o prato no plano não baixa a média). Serve para acertar as doses do plano.
+function DishesSold({ from, to }) {
+  const state = useLoad(() => get(`/stats/dishes?from=${from}&to=${to}`), [from, to]);
+  const rows = state.data?.rows || [];
+  const max = Math.max(1, ...rows.map((r) => r.per_day));
+  return (
+    <section className="card">
+      <h2>Pratos vendidos</h2>
+      <p className="muted small-text">Média por dia em que o prato foi servido e por semana (só as semanas em que teve vendas registadas).</p>
+      <Loading state={state} />
+      {state.data && (rows.length === 0 ? <p className="muted">Sem pratos vendidos neste intervalo. Registe-os em Vendas, separador Pratos.</p> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Prato</th><th>Por dia servido</th><th className="num">Por semana</th><th className="num">Vendidos</th><th className="num">Dias</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.recipe_id}>
+                  <td data-label="Prato">{r.name}{r.kind === 'sopa' && <span className="muted"> · sopa</span>}</td>
+                  <td data-label="Por dia servido"><div className="stat-row"><Bar value={r.per_day} max={max} /><span /><strong>{fmtNum(r.per_day)}</strong></div></td>
+                  <td data-label="Por semana" className="num">{fmtNum(r.per_week)}</td>
+                  <td data-label="Vendidos" className="num">{r.sold}</td>
+                  <td data-label="Dias" className="num">{r.days}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </section>
   );
 }
 
 // Consumo por semana: ingredientes que os pratos costumam gastar (média das vendas reais das últimas 4 semanas;
 // sem vendas registadas, a estimativa de pratos por semana da receita). Fechado por omissão.
-function WeeklyNeeds({ state }) {
+function WeeklyNeeds({ state, match = () => true }) {
   const d = state.data;
-  if (!d || d.totals.length === 0) return null;
+  if (state.loading) return <Loading state={state} />;
+  if (!d || d.totals.length === 0) return <p className="card muted">Ainda sem dados de consumo.</p>;
+  const totals = d.totals.filter((t) => match(t.name));
   return (
-    <details className="card collapsible">
-      <summary><h2>Consumo por semana</h2> <span className="muted">{d.totals.length} ingredientes</span></summary>
+    <section className="card">
+      <h2>Consumo por semana <span className="count">{totals.length}</span></h2>
+      <p className="muted small-text">Quanto se gasta de cada ingrediente numa semana normal (pelos pratos vendidos) e quanto custa.</p>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Ingrediente</th><th className="num">Por semana</th><th className="num">Em stock</th><th className="num">Falta</th><th className="num">Custo/semana</th></tr></thead>
+          <thead><tr><th>Ingrediente</th><th className="num">Por semana</th><th className="num">Custo/semana</th></tr></thead>
           <tbody>
-            {d.totals.map((t) => (
+            {totals.map((t) => (
               <tr key={t.product_id}>
                 <td data-label="Ingrediente">{t.name}</td>
-                <td data-label="Por semana" className="num">{fmtNum(t.per_week)} {t.unit}</td>
-                <td data-label="Em stock" className="num">{fmtNum(t.stock)} {t.unit}</td>
-                <td data-label="Falta" className="num">{t.missing > 0 ? <Badge kind="red">{fmtNum(t.missing)} {t.unit}</Badge> : <span className="muted">—</span>}</td>
+                <td data-label="Por semana" className="num">{fmtQty(t.per_week, t.unit)}</td>
                 <td data-label="Custo/semana" className="num">{fmtEur(t.week_cost)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <h3>Por prato</h3>
-      {d.recipes.map((r) => (
-        <details key={r.recipe_id} className="weekly-recipe">
-          <summary><strong>{r.name}</strong> <span className="muted">{fmtNum(r.portions)} pratos/semana ({r.source === 'vendas' ? `média das vendas, ${d.weeks} semanas` : 'estimativa'})</span></summary>
-          <ul className="list">
-            {r.items.map((i) => <li key={i.product_id}><span>{i.name}</span><span className="muted">{fmtNum(i.per_dose)} {i.unit} por dose, {fmtNum(i.per_week)} {i.unit} por semana</span></li>)}
-          </ul>
-        </details>
-      ))}
-    </details>
+    </section>
   );
 }

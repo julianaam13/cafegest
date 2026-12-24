@@ -156,11 +156,10 @@ export function planFlows(bot) {
     }
   }
 
-  // Juntar um prato num dia que já o tem: somar, substituir ou desistir
+  // Juntar um prato num dia que já o tem: substituir ou manter (somar doses não faz sentido no plano)
   function sameDayChoice(ctx, existing, incoming, day, onSum, onReplace) {
     say(`${dayLong(dateOf(ctx, day))} já tem ${existing.recipe_name} — ${existing.portions} doses.`);
-    ask({ kind: 'choice', options: [`Somar (fica ${Number(existing.portions) + Number(incoming.portions)})`, `Substituir (fica ${incoming.portions})`, 'Escolher outra opção', 'Cancelar'], onAnswer: (l) => {
-      if (l.startsWith('Somar')) return onSum();
+    ask({ kind: 'choice', options: [`Substituir (fica ${incoming.portions})`, `Manter as ${existing.portions}`, 'Cancelar'], onAnswer: (l) => {
       if (l.startsWith('Substituir')) return onReplace();
       if (l === 'Escolher outra opção') return menu(ctx);
       return menu(ctx);
@@ -228,8 +227,8 @@ export function planFlows(bot) {
           const c = conflicts[i];
           const name = ctx.recipes.find((r) => r.id === c.recipe_id)?.name || 'Prato';
           say(`${dayLong(dateOf(ctx, c.day))}: ${name} já está com ${c.mine} doses; na semana anterior tinha ${c.prev}.`);
-          return ask({ kind: 'choice', options: [`Ficar com ${c.mine}`, `Ficar com ${c.prev} (semana anterior)`, `Somar (fica ${c.mine + c.prev})`], onAnswer: (o) => {
-            choices[c.key] = o.startsWith('Somar') ? 'sum' : o.includes('semana anterior') ? 'prev' : 'mine';
+          return ask({ kind: 'choice', options: [`Ficar com ${c.prev} (semana anterior)`, `Ficar com ${c.mine}`], onAnswer: (o) => {
+            choices[c.key] = o.includes('semana anterior') ? 'prev' : 'mine';
             askConflict(i + 1);
           } });
         };
