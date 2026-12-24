@@ -39,7 +39,7 @@
   <rect x="570" y="130" width="180" height="95" rx="8" fill="#fff" stroke="#d58a00"/>
   <text x="660" y="155" text-anchor="middle" font-weight="bold">backend</text>
   <text x="660" y="175" text-anchor="middle" font-size="12">Node + Express :3000</text>
-  <text x="660" y="192" text-anchor="middle" font-size="12">JWT · chaves de API · RBAC</text>
+  <text x="660" y="192" text-anchor="middle" font-size="12">JWT · RBAC</text>
   <text x="660" y="209" text-anchor="middle" font-size="12">limite de pedidos · auditoria</text>
   <rect x="380" y="255" width="170" height="50" rx="8" fill="#fff" stroke="#4a7bd0" stroke-width="2"/>
   <text x="465" y="276" text-anchor="middle" font-size="13" font-weight="bold">Tailscale serve</text>

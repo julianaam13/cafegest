@@ -44,18 +44,19 @@ A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder bot
 | Funcionalidade | Gestor de stock | Gerente |
 |---|:-:|:-:|
 | Ver produtos, quantidades e **custo médio**; registar entradas/saídas/perdas (todos os produtos) | ✔ | ✔ |
-| Criar produtos; editar produtos **de compra** (supermercado / sem fornecedor) | ✔ | ✔ |
-| Editar produtos **de encomenda** (talho, padaria, pastelaria, bebidas) | ✘ (403) | ✔ |
-| Apagar produtos; **acertar inventário**; corrigir o último preço | ✘ | ✔ |
+| Criar produtos; editar, apagar e corrigir o último preço dos produtos **de compra** (supermercado / sem fornecedor) | ✔ | ✔ |
+| Editar, apagar ou corrigir o preço de produtos **de encomenda** (talho, padaria, pastelaria, bebidas…) | ✘ (403) | ✔ |
+| **Acertar inventário** | ✘ | ✔ |
 | Checklist de compras (com preço) | ✔ | ✔ |
-| Ver o plano semanal (com quantidades por prato); ver a parte "Compras" da lista | ✔ | ✔ |
+| Ver o plano semanal (com quantidades por prato); ver a lista de compras do supermercado | ✔ | ✔ |
+| Pedir compras para a lista ("Pedido pelo gerente") | ✘ | ✔ |
 | Criar/editar receitas e plano | ✘ | ✔ |
 | Encomendas (ver, criar, marcar "encomendado"/"recebido") | ✘ | ✔ |
 | Fornecedores (criar/editar; o stock só lê os nomes para escolher o fornecedor de um produto de compra) | ✘ | ✔ |
 | Vendas, **estatísticas**, épocas festivas | ✘ | ✔ |
 | Gerir utilizadores, chaves, telemóveis; ver auditoria | ✘ | ✔ |
 
-Os alertas (`/alerts`) do gestor de stock só incluem produtos de compra e nenhuma encomenda.
+Os alertas (`/alerts`) do gestor de stock só incluem produtos de compra e nenhuma encomenda. Encomendas a um fornecedor do tipo *compra* (supermercado) são recusadas (400): essas compras vão para a lista de compras.
 
 Reflete o funcionamento do café: o gerente decide e encomenda aos fornecedores; o gestor de stock (que também
 cozinha) faz as compras no supermercado, regista o stock e vê o plano. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
@@ -176,16 +177,6 @@ aplicação ao alcance de qualquer pessoa, perda de um telemóvel autorizado, e 
   consola do Tailscale, mudar a palavra-passe da conta CafeGest; as sessões expiram em 2 h.
 - **Contrapartida:** é preciso instalar a app Tailscale uma vez em cada telemóvel (fica ligada em segundo plano).
 - O bot do Telegram que existia como alternativa foi retirado por estes motivos.
-
-## Chaves de API e clientes não-navegador
-
-Outras aplicações (não o navegador) podem autenticar-se com uma **chave de API** (`X-API-Key`), em vez de uma sessão.
-Hoje nenhuma parte do CafeGest precisa delas; ficam como ponto de integração, com estas proteções:
-
-- **Só o hash (SHA-256) fica na base de dados**; a chave completa só aparece uma vez, ao ser criada. Uma fuga da BD não dá chaves utilizáveis.
-- **Âmbito mínimo ("checklist")**: ver a lista de compras, confirmar compras e ver alertas. Uma chave não consegue gerir contas, criar chaves, nem sequer ler produtos (testado: 403).
-- **Revogável a qualquer momento** pelo gerente; revogar, errar a chave ou desativar a conta dão 401 imediatamente. Cada uso fica na auditoria com o nome da chave.
-- **Comparação em tempo constante** (`timingSafeEqual`) e prefixo público para localizar a chave sem a expor.
 
 ## Checklist sem login no telemóvel (credencial do dispositivo)
 

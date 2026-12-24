@@ -44,7 +44,7 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
   (o ambiente de desenvolvimento não tinha Docker). Os scripts `teste-falha-bd.sh` e `teste-backup-restore.sh` e o
   `docker-compose.yml` ainda **não foram executados** — corra-os no seu computador e guarde as evidências que geram.
 
-## Checklist de compras, chaves de API, acesso remoto e contrato (acrescentado)
+## Checklist de compras, acesso remoto e contrato (acrescentado)
 
 | Caso | Tipo | Esperado | Onde está a evidência |
 |---|---|---|---|
@@ -52,8 +52,7 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
 | Mesmo `op_id` reenviado depois de uma falha | falha / recuperação | resposta `duplicate`, nenhum movimento novo | `purchases.test.js` |
 | Base de dados em baixo ao confirmar | falha | 503; o telemóvel mantém a fila | `purchases.test.js`, `frontend/test/offlineQueue.test.js` |
 | Quantidade negativa, lote vazio ou com 101 itens | limite | 400 | `purchases.test.js` |
-| Chave de API fora do âmbito, revogada ou com conta desativada | segurança | 403 / 401 | `backend/test/apikeys.test.js` |
-| Chave de API nunca guardada em claro | segurança | na BD só o hash | `apikeys.test.js` |
+| Pedido com cabeçalho `X-API-Key` (as chaves de API foram retiradas) | segurança | 401 | `purchases.test.js` |
 | Telemóvel com Tailscale abre `https://….ts.net` | normal | sem aviso de certificado; PWA instala | manual (README, "Acesso de fora do café") |
 | Telemóvel sem Tailscale (ou no Wi-Fi do café) tenta `http://IP-do-PC:8080` | segurança | não liga (porta só em localhost) | manual |
 | Dispositivo removido na consola do Tailscale | segurança | deixa de chegar à aplicação | manual |
@@ -82,3 +81,26 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
 
 Executar: `cd backend && npm test` e `cd frontend && npm test`.
 
+
+## Ronda 4: Compras e Encomendas, mínimo pela semana, Início, receitas para as doses do plano
+
+| Caso | Tipo | Esperado | Onde está a evidência |
+|---|---|---|---|
+| Comprar/encomendar = plano da semana + mínimo extra − stock − encomendado | normal | quantidades certas; sem "quantidade habitual" | `backend/test/shopping.test.js`, `logic.test.js` |
+| Produto por nível em "pouco"/"acabou" | normal | entra sem quantidade; quem compra escreve | `logic.test.js`, E2E (`fase4`) |
+| Pedido do gerente para um produto que já está na lista | limite | uma só linha, com a quantidade e a nota do gerente | `shopping.test.js`, E2E |
+| Pedir outra vez o mesmo produto | limite | atualiza o pedido (sem duplicados) | `shopping.test.js` |
+| Pedido do gerente comprado na checklist | normal | o pedido fica feito e sai da lista | E2E |
+| Stock pede compra / pede produto de encomenda | segurança | 403 / 400 | `shopping.test.js` |
+| Encomenda ao supermercado | limite | 400 "acrescente-o à lista de compras" | `shopping.test.js`, E2E |
+| Stock apaga produto de compra / de encomenda | segurança | 200 / 403 | `shopping.test.js`, E2E |
+| Stock corrige o último preço de um produto de compra | normal | aceite, custo médio recalculado | `pricing.test.js` |
+| Stock baixo = não chega para hoje e amanhã | normal | lista só com o urgente; mostra o que já está encomendado | `shopping.test.js`, E2E |
+| Falta encomendar agrupado por fornecedor → Encomendar | normal | cria as encomendas "por fazer ao fornecedor" | E2E |
+| Receita abre com as doses do plano; mudar doses mostra a diferença | normal | quantidades × doses, coluna Diferença | E2E |
+| "Mudar o plano" para um dia que já tem o prato | limite | Substituir (por omissão) ou Manter; sem Somar | E2E |
+| Copiar a semana anterior | normal | a semana fica com as mesmas doses | E2E |
+| Pratos vendidos por dia servido / por semana (só semanas com vendas) | normal | médias certas | E2E |
+| Vendas: vendido + sobras > disponível | limite | Recebido a laranja + uma linha de aviso | E2E |
+| Abrir a app com o servidor sem responder (Tailscale sem Internet) | falha | a checklist aparece logo com a lista guardada (pedidos com limite de 10 s; páginas 4 s) | E2E |
+| Acesso do telemóvel terminado | segurança | aviso "foi terminado" (não "sessão expirou") | E2E (`fase3`) |

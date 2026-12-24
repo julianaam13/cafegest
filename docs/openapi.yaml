@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     API REST do CafeGest, desenhada primeiro (design-first) para a parte que serve a checklist de compras
-    e o acesso por clientes que não são o navegador (integrações).
+    (também a checklist sem login no telemóvel).
     O teste `backend/test/openapi.test.js` confirma que o contrato é válido e que cada caminho documentado existe na aplicação.
 servers:
   - url: http://localhost:8080/api
@@ -15,6 +15,7 @@ tags:
   - name: Sessão
   - name: Compras
   - name: Administração
+  - name: Estatísticas
   - name: Estado
 security:
   - bearerAuth: []
@@ -81,8 +82,12 @@ paths:
   /alerts:
     get:
       tags: [Compras]
-      summary: Stock baixo, produtos com o prazo ultrapassado ("dura N dias") e encomendas por fazer
-      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      summary: Stock baixo (o que não chega para hoje e amanhã), prazo ultrapassado e "por encomendar" calculado
+      description: >-
+        low = urgente (plano de hoje e amanhã, ou abaixo do mínimo); to_order = grupos por fornecedor de encomenda
+        (plano da semana + mínimo - stock - já encomendado); pending_count = encomendas criadas e ainda não feitas;
+        para o gestor de stock só produtos de compra e sem encomendas.
+      security: [{ bearerAuth: [] }]
       responses:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -90,7 +95,7 @@ paths:
     get:
       tags: [Compras]
       summary: Lista de compras da semana (o que falta, já descontando encomendas em curso)
-      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      security: [{ bearerAuth: [] }]
       parameters:
         - name: week
           in: query
@@ -108,9 +113,53 @@ paths:
                   has_plan: { type: boolean }
                   items: { type: array, items: { $ref: '#/components/schemas/ShoppingItem' } }
                   covered: { type: array, items: { type: object } }
-                  restock: { type: array, items: { type: object } }
+                  restock: { type: array, items: { type: object }, description: 'Por nível (pouco/acabou): to_buy null, quem compra escreve' }
+                  to_order: { type: array, items: { type: object }, description: 'Falta encomendar, agrupado por fornecedor' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /shopping-requests:
+    post:
+      tags: [Compras]
+      summary: Pedido do gerente para a lista de compras (produto do supermercado; um só pedido aberto por produto)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id]
+              properties:
+                product_id: { type: integer }
+                qty: { type: number, nullable: true }
+                note: { type: string, maxLength: 200, nullable: true }
+      responses:
+        '201': { description: Criado }
+        '200': { description: 'Já havia um pedido aberto para o produto (atualizado)' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /shopping-requests/{id}:
+    delete:
+      tags: [Compras]
+      summary: Tirar um pedido do gerente da lista
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Tirado }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Não encontrado }
+  /stats/dishes:
+    get:
+      tags: [Estatísticas]
+      summary: Pratos vendidos por dia servido e por semana (só as semanas com vendas)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /shopping-list/purchases:
     post:
       tags: [Compras]
@@ -119,7 +168,7 @@ paths:
         Idempotente: cada compra traz um `op_id` gerado pelo cliente. Se o pedido for reenviado
         (por exemplo, depois de uma falha de ligação), as compras já registadas respondem `duplicate`
         e não voltam a somar ao stock.
-      security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -374,51 +423,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Não encontrada ou já terminada }
-  /api-keys:
-    get:
-      tags: [Administração]
-      summary: Chaves de API (só o gerente)
-      responses:
-        '200': { description: Lista, sem nunca incluir a chave completa }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-    post:
-      tags: [Administração]
-      summary: Criar uma chave de API (só o gerente); a chave completa só aparece nesta resposta
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string, maxLength: 60, example: app de compras }
-      responses:
-        '201':
-          description: Criada
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  id: { type: integer }
-                  name: { type: string }
-                  key: { type: string, example: cg_1a2b3c4d_0123456789abcdef0123456789abcdef }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-  /api-keys/{id}:
-    delete:
-      tags: [Administração]
-      summary: Revogar uma chave de API (só o gerente)
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer } }
-      responses:
-        '200': { description: Revogada }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { description: Não encontrada ou já revogada }
 components:
   securitySchemes:
     bearerAuth:
@@ -426,15 +430,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Sessão do navegador. Obtida em /auth/login, expira em 2 h.
-    apiKeyAuth:
-      type: apiKey
-      in: header
-      name: X-API-Key
-      description: |
-        Chave para clientes que não são o navegador (integrações). Guarda-se só o hash na base de dados,
-        tem âmbito limitado (lista de compras, compras e alertas) e pode ser revogada pelo gerente.
   responses:
-    Unauthorized: { description: Sem sessão válida, ou chave inválida/revogada }
+    Unauthorized: { description: Sem sessão válida (ou acesso do telemóvel terminado) }
     Forbidden: { description: Sem permissão para esta ação }
     BadRequest: { description: Dados inválidos }
   schemas:

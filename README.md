@@ -33,14 +33,14 @@ são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as cont
 
 | | Gerente | Gestor de stock |
 |---|---|---|
-| Início | encomendas, a chegar, stock baixo, prazo, doses, hoje | compras por fazer, por sincronizar, alertas dos produtos de compra, hoje |
+| Início | hoje, ajustar doses, stock baixo, por encomendar, a chegar | compras por fazer, stock baixo (compras), hoje |
 | Checklist de compras | sim | sim (também sem login neste telemóvel, ver abaixo) |
 | Stock: ver quantidades e custo médio | sim | sim |
 | Stock: entradas, saídas, perdas | todos os produtos | todos os produtos |
-| Stock: criar e editar produtos | todos | só os de compra (supermercado / sem fornecedor); os de encomenda são do gerente |
-| Acertar inventário, apagar, corrigir último preço | sim | não |
-| Plano da semana | ver e editar; receitas | só ver (com as quantidades de cada prato); sem receitas |
-| Lista de compras | encomendas e compras | só a parte das compras |
+| Stock: criar, editar, apagar e corrigir o último preço | todos | só os de compra (supermercado / sem fornecedor); os de encomenda são do gerente |
+| Acertar inventário | sim | não |
+| Planeamento e Receitas | ver e editar o plano; receitas | só ver o plano (com as quantidades de cada prato); sem receitas |
+| Compras e Encomendas | os dois separadores; pede compras | só a lista de compras |
 | Encomendas, fornecedores, vendas, estatísticas, épocas festivas, administração | sim | não (o menu não aparece e a API responde 403) |
 
 ### Assistente (sem IA)
@@ -115,38 +115,43 @@ A porta 8080 continua só em `localhost`: quem está no Wi-Fi do café sem Tails
 
 ### API e contrato (OpenAPI)
 
-O contrato da API está em [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.0, desenhado primeiro) com os dois esquemas de
-autenticação: sessão (Bearer JWT) e chave de API (`X-API-Key`, para outras aplicações; o navegador não precisa). O teste `backend/test/openapi.test.js` confirma que o
+O contrato da API está em [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.0, desenhado primeiro) com a
+autenticação por sessão (Bearer JWT). O teste `backend/test/openapi.test.js` confirma que o
 documento é válido, que cada caminho descrito existe e que os protegidos recusam pedidos sem credenciais.
 
 ## Compras, encomendas e preços
 
 - **Fornecedores têm um tipo**: *Encomenda* (o gerente encomenda: Talho, Pastelaria, Padaria, Bebidas) ou *Compra* (vai-se à loja: Supermercado). Produtos sem fornecedor contam como compra.
-- **Planeamento e compras → Lista de compras** separa **Encomendas** (com ligação para a página Encomendas) e **Compras**. A **Checklist** do gestor de stock mostra só as Compras.
-- **Quantidade habitual de encomenda**: se o gerente não a definiu, o item aparece como "sem quantidade definida" com ligação para a ficha do produto.
+- **Compras e Encomendas** (menu, por cima da Checklist), com dois separadores:
+  - **Compras**: a lista do supermercado (vai para a Checklist). *Descarregar PDF* e *Copiar como texto* no topo. O gerente pode **Pedir compra**: aparece com a nota "Pedido pelo gerente", compra-se mesmo que haja stock e, se o produto já estiver na lista, fica uma só linha (a do pedido).
+  - **Encomendas** (só o gerente): por fazer ao fornecedor, a aguardar, **Falta encomendar** (calculado, agrupado por fornecedor, com quantidade editável e *Encomendar a …*) e histórico. No topo, uma linha "Faltam encomendar N produtos" quando há. O supermercado não aparece em "Nova encomenda" (a API recusa).
+- **Quanto comprar / encomendar** = o que o plano da semana precisa + **mínimo extra** do produto − stock − o que já está encomendado. O mínimo extra é 1 na despensa e 0 na carne e no peixe (muda-se em cada produto). Já não há "quantidade habitual".
+- **Produtos por nível** (sal, salsa…): em "pouco"/"acabou" entram na lista **sem quantidade**: quem compra escreve quanto comprou (ou o gerente pede uma quantidade).
+- **Stock baixo** (Início) = urgente: o que **não chega para hoje e amanhã** segundo o plano (ou abaixo do mínimo, nos produtos que não estão no plano desses dias).
 - **Quantidades**: abaixo de 1 kg / 1 l mostram-se em g / ml (0,2 kg = 200 g). O stock e os custos continuam em kg / l.
-- **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece no Início com o botão "Registar perda". Produtos sem prazo nunca mostram nada.
+- **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece em Stock com "Passou o prazo". Produtos sem prazo nunca mostram nada.
 - **Preços fora do normal** (checklist e receção de encomendas), comparados com o **último preço** pago (ou o custo médio, se ainda não há preços):
   - **recusado** (corrigir): 100 € ou mais por unidade, ou 3 vezes o último preço, ou um terço ou menos;
   - **pede confirmação** (*Está certo* / *Corrigir*): mais de 50% acima do último preço, metade ou menos, ou total da linha de 500 € ou mais;
   - quando confirmado, **entra sempre no stock e no custo médio**; recusado ou por confirmar, não entra nada.
-  Exemplo de mensagem: "Fiambre (bloco): 800,00 € por kg é demasiado alto. Corrija o valor que pagou." Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). O gerente pode corrigir o último preço em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se).
-- **Início**: cartões com altura própria e no máximo 5 linhas (*Ver todos*). Gerente: **Hoje** (pratos, sopas e "todos os dias"), **Por encomendar**, **A chegar** (encomendado, com os dias de entrega do fornecedor), **Stock baixo**, **Prazo ultrapassado** (uma linha por produto com o botão *Perda*) e **Ajustar doses**.
+  Exemplo de mensagem: "Fiambre (bloco): 800,00 € por kg é demasiado alto. Corrija o valor que pagou." Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). Se houve um engano, corrige-se em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se); o gestor de stock pode nos produtos de compra.
+- **Início**: no máximo 5 linhas por cartão (*Ver todos*). Gerente, em 3 colunas: **Hoje** (com os ingredientes de cada prato) | **Ajustar doses** | **Stock baixo → Por encomendar → A chegar**. Gestor de stock: **Compras por fazer | Stock baixo | Hoje**, com a mesma altura.
+- **Receitas**: a lista mostra nome · custo por dose · preço · margem (pratos do dia: 6 €). Ao abrir, as quantidades aparecem para as **doses do plano** (o próximo dia em que o prato é servido); mudar as doses mostra a diferença e o gerente pode **Mudar o plano** para essas doses (no próximo dia ou noutro; se o dia já tem o prato: *Substituir* ou *Manter*). Pôr uma receita num dia faz-se aqui ou no Planeamento (o formulário de receita já não tem "Servir em" nem modo de preparação). No plano já não há "Somar".
 - **Plano da semana em agenda**: abre só para ver (7 colunas no computador; no telemóvel um dia de cada vez, com Seg…Dom e hoje escolhido). Cada dia tem **Pratos / Sopas / Todos os dias** (o tipo escolhe-se na receita). *Editar plano* abre os campos.
 - **Notificações**: as mensagens de sucesso aparecem no canto e desaparecem sozinhas (~5 s); os erros ficam até se fecharem.
-- **Dados de demonstração**: receitas e plano semanal do "Plano Semanal" do café. Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Acompanhamentos de todos os dias: arroz branco (2 kg), batata frita (2 pacotes, ~2,5 kg) e salada (estimativa, rever). Os panados não são acompanhamento: são um prato feito todos os dias (12 doses, ~3 kg), por isso aparecem em Pratos. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
+- **Dados de demonstração**: catálogo de um café (refrigerantes, águas, cervejas, pastelaria, salgados, lanches, gelados Olá, chocolates, batata frita de pacote, pão e broas; fornecedores por marca, a confirmar), feitos no café sem stock (tosta mista, torrada, sandes mista: só vendas), 60 dias de vendas com o recebido de cada dia, e receitas e plano semanal do "Plano Semanal" do café (com as 8 semanas anteriores). Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Acompanhamentos de todos os dias: arroz branco (2 kg), batata frita (2 pacotes, ~2,5 kg) e salada (estimativa, rever). Os panados não são acompanhamento: são um prato feito todos os dias (12 doses, ~3 kg), por isso aparecem em Pratos. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
 
 ## O que o protótipo faz (percurso de demonstração)
 
 1. **Iniciar sessão** — permissões por perfil.
 2. **Stock** — produtos, entradas/saídas/perdas, mínimos com alerta, prazo "dura N dias" (bolos, pão) contado desde a última entrega, histórico de movimentos.
-3. **Planeamento** — receitas com ingredientes, plano semanal, comparação com o stock e **lista de compras automática**.
-4. **Encomendas** — o gerente decide as quantidades; o responsável pelas compras contacta o fornecedor e marca "encomendado" / "chegou" (o stock atualiza-se).
-5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** em 3 separadores: Vendas (mais/menos vendidos, esgotam, sobram, evolução por semana / dia da semana / mês), Pratos e lucro, Custos (inclui o consumo por semana).
+3. **Planeamento e Receitas** — receitas com ingredientes (para as doses do plano), plano semanal em agenda.
+4. **Compras e Encomendas** — lista de compras automática do supermercado (com pedidos do gerente) e encomendas: o que falta encomendar calcula-se sozinho; marca-se "encomendado" / "chegou" (o stock atualiza-se).
+5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** em 4 separadores: Vendas (mais/menos vendidos, esgotam, sobram, evolução), Lucro por prato, Pratos vendidos (por dia servido e por semana) e Custos (consumo por semana e custo médio, com pesquisa). Vendas tem pesquisa e filtro por categoria; se o vendido + sobras passar o que havia, o Recebido fica a laranja ("falta o recebido?").
 6. **Épocas festivas** — um cartão por produto (ex.: "Ano Novo 2027 — Bolo-rei: encomendar 7, +1 que em 2025") com o histórico numa linha e o porquê no (i); marcar e **Criar encomendas** cria-as pendentes.
 7. **Administração** (gerente) — contas (repor palavra-passe, desbloquear) e registo de auditoria.
 8. **Assistente** — guia passo a passo (receitas e plano, produtos, encomendas, resumo do dia), sem IA.
-9. Extras: fornecedores, lista de compras em PDF e texto para WhatsApp, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
+9. Extras: fornecedores, lista de compras em PDF e texto para WhatsApp, pesquisa na checklist, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
 
 ## Testes e evidências
 
