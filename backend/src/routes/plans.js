@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
-import { computeLevelRestock, computeShoppingPlan, mondayOf } from '../lib/logic.js';
+import { mondayOf } from '../lib/logic.js';
+import { buildShopping, toOrderGroups } from '../lib/shopping.js';
 import { addDays, entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
 import { WEEKS_BACK, suggestDoses } from '../lib/doseSuggestions.js';
 import { can } from '../permissions.js';
@@ -200,39 +201,8 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
   // Compara o necessário para o plano com o stock e devolve o que falta comprar.
   r.get('/shopping-list', requirePerm('shopping:read'), ah(async (req, res) => {
     const week = weekParam(req.query.week);
-    const rawEntries = await db.query(
-      `SELECT e.recipe_id, e.portions, e.day_of_week
-         FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id
-        WHERE p.week_start = ?`,
-      [week],
-    );
-    // Cada dia usa a versão da receita em vigor nesse dia
-    const versions = groupVersions(await db.query('SELECT recipe_id, valid_from, product_id, qty FROM recipe_items'));
-    const entries = [];
-    const recipeItems = [];
-    const usedKeys = new Set();
-    for (const e of rawEntries) {
-      const ver = versionAt(versions.get(e.recipe_id), entryDate(week, e.day_of_week || 1));
-      const key = `${e.recipe_id}@${ver?.valid_from || '-'}`;
-      entries.push({ recipe_id: key, portions: e.portions });
-      if (ver && !usedKeys.has(key)) {
-        usedKeys.add(key);
-        for (const it of ver.items) recipeItems.push({ recipe_id: key, product_id: it.product_id, qty: it.qty });
-      }
-    }
-    const products = await db.query(
-      `SELECT p.id, p.name, p.unit, p.qty, p.min_qty, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind,
-              p.track_mode, p.stock_level, p.order_qty, p.unit_cost
-         FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`,
-    );
-    // O que já está encomendado e ainda não chegou conta como stock a caminho
-    const open = await db.query(
-      `SELECT product_id, SUM(qty) AS qty FROM orders
-        WHERE status IN ('pendente', 'encomendado') AND product_id IS NOT NULL GROUP BY product_id`,
-    );
-    const incoming = Object.fromEntries(open.map((o) => [o.product_id, Number(o.qty)]));
-    const { items, covered } = computeShoppingPlan({ entries, recipeItems, products, incoming });
-    const restock = computeLevelRestock({ products, incoming });
+    const q = (sql, p) => db.query(sql, p);
+    const { entries, items, covered, restock, products } = await buildShopping(q, week);
     // Último preço pago (ou custo médio) de cada produto: a checklist usa-o para avisar de preços fora do normal,
     // mesmo sem rede. Só para quem pode ver custos.
     if (can(req.user.role, 'costs:read')) {
@@ -246,7 +216,7 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
         for (const it of list) it.last_price = lastBy.get(it.product_id) ?? costBy.get(it.product_id) ?? null;
       }
     }
-    res.json({ week_start: week, has_plan: entries.length > 0, items, covered, restock });
+    res.json({ week_start: week, has_plan: entries.length > 0, items, covered, restock, to_order: toOrderGroups(items, restock) });
   }));
 
   return r;

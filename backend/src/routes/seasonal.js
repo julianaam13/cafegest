@@ -99,7 +99,8 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
 
     const products = [...byProduct.entries()].map(([product_name, history]) => ({
       product_name,
-      history: history.map((h) => ({ ...h, waste_rate: h.bought ? Math.round((h.leftover / h.bought) * 1000) / 10 : 0 })),
+      // só os 3 anos mais recentes (chega para decidir)
+      history: [...history].sort((a, b) => b.year - a.year).slice(0, 3).map((h) => ({ ...h, waste_rate: h.bought ? Math.round((h.leftover / h.bought) * 1000) / 10 : 0 })),
       suggestion: suggestSeasonalOrder(history, targetYear),
     }));
     const years = [...new Set(rows.map((x) => Number(x.year)))].sort((a, b) => a - b);

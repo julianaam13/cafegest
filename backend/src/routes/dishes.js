@@ -44,6 +44,24 @@ export default function dishRoutes({ db, config, audit, requirePerm }) {
   }));
 
   // Lucro por prato: vendidos x preço de venda, menos o custo dos ingredientes gastos nesses pratos
+  // Pratos vendidos: média por dia em que o prato foi servido (dias com vendas registadas)
+  // e por semana, contando só as semanas em que teve vendas (uma semana sem o prato não baixa a média)
+  r.get('/stats/dishes', requirePerm('stats:read'), ah(async (req, res) => {
+    const to = v.date(req.query.to || todayStr(config.timezone), 'até');
+    const from = v.date(req.query.from || new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10), 'de');
+    const rows = await db.query(
+      `SELECT r.id AS recipe_id, r.name, r.kind, SUM(d.qty_sold) AS sold, COUNT(*) AS days, COUNT(DISTINCT YEARWEEK(d.sale_date, 3)) AS weeks
+         FROM dish_sales d JOIN recipes r ON r.id = d.recipe_id
+        WHERE d.sale_date BETWEEN ? AND ? GROUP BY r.id, r.name, r.kind ORDER BY sold DESC`,
+      [from, to],
+    );
+    const r1 = (n) => Math.round(n * 10) / 10;
+    res.json({ from, to, rows: rows.map((x) => ({
+      recipe_id: x.recipe_id, name: x.name, kind: x.kind, sold: Number(x.sold), days: Number(x.days), weeks: Number(x.weeks),
+      per_day: r1(Number(x.sold) / Number(x.days)), per_week: r1(Number(x.sold) / Number(x.weeks)),
+    })) });
+  }));
+
   r.get('/stats/profit', requirePerm('stats:read'), ah(async (req, res) => {
     const to = v.date(req.query.to || todayStr(config.timezone), 'até');
     const from = v.date(req.query.from || new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86400000).toISOString().slice(0, 10), 'de');

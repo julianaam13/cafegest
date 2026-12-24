@@ -74,21 +74,23 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     }));
   }));
 
-  // Ingredientes que costumam ser precisos por semana: pratos/semana = média das vendas reais (4 semanas)
-  // se houver, senão a estimativa da receita. Compara com o stock.
+  // Ingredientes gastos por semana: pratos/semana = média das vendas reais, contando só as semanas em que o prato
+  // teve vendas registadas (nas últimas 8); sem vendas, a estimativa da receita.
   r.get('/recipes/weekly-needs', requirePerm('recipes:read'), ah(async (req, res) => {
-    const weeks = 4;
+    const weeks = 8;
     const to = todayStr(config.timezone);
     const from = new Date(Date.parse(`${to}T00:00:00Z`) - (weeks * 7 - 1) * 86400000).toISOString().slice(0, 10);
     const recs = await db.query('SELECT id, name, weekly_portions FROM recipes ORDER BY name');
-    const sold = await db.query('SELECT recipe_id, SUM(qty_sold) AS n FROM dish_sales WHERE sale_date BETWEEN ? AND ? GROUP BY recipe_id', [from, to]);
+    const sold = await db.query('SELECT recipe_id, SUM(qty_sold) AS n, COUNT(DISTINCT YEARWEEK(sale_date, 3)) AS w FROM dish_sales WHERE sale_date BETWEEN ? AND ? GROUP BY recipe_id', [from, to]);
     const soldBy = new Map(sold.map((x) => [x.recipe_id, Number(x.n)]));
+    const weeksBy = new Map(sold.map((x) => [x.recipe_id, Number(x.w) || 1]));
     const items = await itemsToday('ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.name, p.unit, p.unit_cost, p.qty AS stock');
     const stockBy = new Map(items.map((x) => [x.product_id, Number(x.stock)]));
     const showCost = can(req.user.role, 'stats:read');
     const list = recs.map((x) => ({
       id: x.id, name: x.name,
-      ...weeklyPortions({ soldInPeriod: soldBy.get(x.id) || 0, weeks, estimate: x.weekly_portions }),
+      ...weeklyPortions({ soldInPeriod: soldBy.get(x.id) || 0, weeks: weeksBy.get(x.id) || 1, estimate: x.weekly_portions }),
+      weeks_with_sales: weeksBy.get(x.id) || 0,
       items: items.filter((i) => i.recipe_id === x.id).map((i) => ({ ...i, unit_cost: showCost ? i.unit_cost : null })),
     })).filter((x) => x.portions > 0);
     const out = weeklyNeeds(list, stockBy);
@@ -164,7 +166,18 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
       ? { ...i, unit_cost: unit_cost == null ? null : Number(unit_cost), cost: unit_cost == null ? null : Math.round(Number(i.qty) * Number(unit_cost) * 10000) / 10000 }
       : i));
     const current = versionAt(versions, t);
-    const rec = { ...rows[0], sale_price: rows[0].sale_price === null ? null : Number(rows[0].sale_price) };
+    // Doses do plano: o próximo dia (a partir de hoje) em que o prato está planeado; senão a última vez
+    const planQ = (cmp, order) => db.query(
+      `SELECT DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) AS date, e.portions
+         FROM meal_plan_entries e JOIN meal_plans p ON p.id = e.plan_id
+        WHERE e.recipe_id = ? AND DATE_ADD(p.week_start, INTERVAL e.day_of_week - 1 DAY) ${cmp} ? ORDER BY date ${order} LIMIT 1`,
+      [id, t],
+    );
+    const nextP = (await planQ('>=', 'ASC'))[0];
+    const lastP = nextP ? null : (await planQ('<', 'DESC'))[0];
+    const plan = nextP || lastP;
+    const rec = { ...rows[0], sale_price: rows[0].sale_price === null ? null : Number(rows[0].sale_price),
+      plan_doses: plan ? { date: String(plan.date).slice(0, 10), portions: Number(plan.portions), upcoming: !!nextP } : null };
     if (!can(req.user.role, 'stats:read')) delete rec.sale_price;
     res.json({
       ...rec,
