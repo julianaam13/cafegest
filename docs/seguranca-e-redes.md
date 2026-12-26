@@ -5,10 +5,10 @@
 Diagrama completo: [diagrama-rede.png](diagrama-rede.png) (também no fim deste documento).
 
 ```
- Telemóveis / PCs do café                 Servidor (Docker Compose)
- ┌──────────────┐    HTTPS    ┌───────────────────────────────────────────────────────┐
- │ Browser      │────────────▶│  web (nginx :443 TLS) ← ÚNICO serviço exposto         │
- └──────────────┘  HTTPS 8443 │     │ /api/*    (:80 só redireciona)               │                                          │
+ Telemóveis (Tailscale)  /  PC do café     Servidor (Docker Compose)
+ ┌──────────────┐ HTTPS ts.net┌───────────────────────────────────────────────────────┐
+ │ Browser      │────────────▶│  web (nginx :80, só em 127.0.0.1:8080) ← ÚNICO exposto│
+ └──────────────┘ ou localhost│     │ /api/*                                          │
                               │ ═══ frontend_net ═══════════════════════════════════  │
                               │     ▼                                                 │
                               │  backend (Node/Express :3000)                         │
@@ -109,14 +109,14 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 
 ## 7. HTTPS
 
-- **Modo normal**: HTTP só em `127.0.0.1:8080` (este computador). Nada fica exposto à rede e o navegador trata `localhost` como
-  contexto seguro (sem aviso de certificado).
-- **Modo HTTPS** (`docker-compose.https.yml`), para outros dispositivos: o nginx serve só TLS 1.2/1.3 (a porta 80 redireciona).
-  O arranque gera uma **CA local** e um certificado do servidor assinado por ela (`frontend/05-cert.sh`), no volume `certs`.
-  Para aceder por IP/nome, definir `CERT_SAN` (ex.: `CERT_SAN=IP:192.168.1.50`). O navegador deixa de avisar depois de importar
-  `cafegest-ca.crt` (uma vez por dispositivo; ver README). Alternativa: certificado Let's Encrypt de um domínio montado em
-  `/etc/nginx/certs/cafegest.crt|key`; nesse caso ativar o cabeçalho **HSTS** (comentado no `nginx.https.conf`).
-- Sem HTTPS, a palavra-passe e o token de sessão iriam em texto simples pela rede Wi-Fi (risco de interceção).
+- **No PC do café**: HTTP só em `127.0.0.1:8080`. Nada fica exposto à rede e o navegador trata `localhost` como
+  contexto seguro (sem aviso de certificado; a PWA funciona).
+- **Nos telemóveis**: HTTPS feito pelo **Tailscale** (`tailscale serve`), com certificado válido emitido para `*.ts.net`
+  (sem instalar nada nem avisos). O tráfego vai cifrado de ponta a ponta pelo túnel do Tailscale até ao PC, que o entrega ao
+  nginx em localhost (ver §"Acesso remoto").
+- **Não há modo de acesso pela rede local** (IP do PC no Wi-Fi do café): a porta não está publicada na rede, por isso a
+  palavra-passe e o token de sessão nunca passam em texto simples pelo Wi-Fi. Um modo HTTPS com CA local existiu numa
+  versão anterior e foi retirado por já não ser preciso.
 
 ## 8. RGPD (dados pessoais)
 

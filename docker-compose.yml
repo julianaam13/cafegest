@@ -1,7 +1,7 @@
 name: cafegest
 
 # Redes:
-#  - frontend_net: nginx (único serviço exposto; por omissão só em localhost, HTTPS opcional) <-> backend
+#  - frontend_net: nginx (único serviço exposto; só em localhost) <-> backend
 #  - backend_net (internal): backend <-> MySQL <-> backup. Sem acesso à internet nem ao anfitrião.
 # A base de dados NÃO publica nenhuma porta no anfitrião.
 
@@ -71,7 +71,6 @@ services:
     ports:
       # Só neste computador: http://localhost:8080. Sem HTTPS não há aviso de certificado, e nada fica exposto à rede.
       # Para os telemóveis: Tailscale (tailscale serve --bg http://127.0.0.1:8080), ver o README.
-      # Alternativa só na rede do café: modo HTTPS com CA local (docker-compose.https.yml).
       - "127.0.0.1:${WEB_PORT:-8080}:80"
     networks: [frontend_net]
 

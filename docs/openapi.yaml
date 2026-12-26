@@ -9,8 +9,8 @@ info:
 servers:
   - url: http://localhost:8080/api
     description: Modo normal (só neste computador)
-  - url: https://localhost:8443/api
-    description: Modo HTTPS (rede do café)
+  - url: https://nome-do-pc.nome-da-rede.ts.net/api
+    description: Telemóveis, através do Tailscale
 tags:
   - name: Sessão
   - name: Compras

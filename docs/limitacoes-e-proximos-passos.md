@@ -12,7 +12,7 @@
 
 ## Limitações de segurança aceites (e como melhorar)
 
-- **HTTP em localhost por omissão** — só serve este computador. Para a rede do café há o modo HTTPS (CA local ou domínio), ver README.
+- **HTTP em localhost** — só serve este computador; os telemóveis entram pelo Tailscale (HTTPS válido em `*.ts.net`). Sem Tailscale não há outra forma de entrar de outro dispositivo.
 - **Sem 2FA** — foi retirado para simplificar o acesso; as proteções de acesso são palavra-passe com hash, bloqueio da conta após falhas e limite de pedidos. Pode voltar a ser acrescentado.
 - **Sem rede só funciona a checklist de compras** (com sincronização sem duplicados); as restantes páginas precisam de ligação (ver `seguranca-e-redes.md` §5.1).
 - **Terminar sessão não invalida o token** (JWT sem estado): continua válido até expirar (2 h). Mitigação existente:

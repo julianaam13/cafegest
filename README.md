@@ -175,27 +175,6 @@ Mapeamento com o formulário (ponto 7) em [docs/plano-de-testes.md](docs/plano-d
 - Manual: `./scripts/backup.sh`
 - Restauro: `./scripts/restore.sh backups/cafegest-AAAAMMDD-HHMMSS.sql.gz`
 
-## HTTPS (opcional)
-
-> Para os telemóveis, o caminho recomendado é o **Tailscale** (secção "Acesso de fora do café"): dá HTTPS válido sem
-> instalar certificados. O modo abaixo serve só para a rede do café, sem Tailscale.
-
-Por omissão o CafeGest corre em **HTTP, só em `localhost`**: sem aviso de certificado e sem nada exposto à rede.
-
-Se quiser usá-lo de outros dispositivos (telemóveis, outro PC), o tráfego passa pelo Wi-Fi e deve ir cifrado. Há duas maneiras
-de ter HTTPS **sem aviso**; qualquer uma exige confiar uma vez no certificado, porque é assim que os navegadores funcionam:
-
-1. **Rede local, sem domínio** (modo incluído):
-   `docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build`, com `CERT_SAN=IP:192.168.1.50` no `.env`
-   (o IP do computador). Abra `https://192.168.1.50:8443/cafegest-ca.crt` e importe o ficheiro em cada dispositivo
-   (Firefox: Definições, Privacidade e Segurança, *Ver certificados*, *Autoridades*, *Importar*, marcar *Confiar nesta CA para
-   identificar sites*; Windows: duplo clique, *Instalar certificado*, *Autoridades de Certificação de Raiz Fidedignas*).
-   Importa-se uma vez por dispositivo; a CA dura 10 anos e o certificado do servidor renova-se sozinho.
-2. **Com um domínio** (ex.: `cafe.omeudominio.pt`): usar um certificado Let's Encrypt montado em `/etc/nginx/certs/cafegest.crt|key`.
-   Não se importa nada em lado nenhum. É a solução mais limpa para uso definitivo.
-
-Para voltar ao modo normal (HTTP em localhost): `docker compose up -d --build` (sem o ficheiro `.https.yml`).
-
 ## Não consigo entrar (login)
 
 Corra `./scripts/verificar-login.sh`. Mostra se as contas `gerente` e `stock` existem, se estão ativas ou bloqueadas e se a
@@ -275,7 +254,7 @@ docs/            segurança e redes (com diagrama), comparação de utilizadores
 
 ## Limitações conhecidas
 
-Ver [docs/limitacoes-e-proximos-passos.md](docs/limitacoes-e-proximos-passos.md). Em resumo: o HTTPS usa certificado autoassinado
+Ver [docs/limitacoes-e-proximos-passos.md](docs/limitacoes-e-proximos-passos.md). Em resumo: os telemóveis precisam do Tailscale
 (ver docs/seguranca-e-redes.md), sem rede só funciona a checklist de compras, e as funcionalidades extra (comparação de preços
 entre supermercados, jornais/revistas VASP, tarefas e calendário) ainda não estão implementadas.
 
