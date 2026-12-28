@@ -67,7 +67,7 @@ export function Notice({ kind = 'info', children, ms = 5000 }) {
   return <div className={`toast ${kind}`} role="status">{children}{close}</div>;
 }
 
-export function Modal({ title, onClose, children, wide }) {
+export function Modal({ title, onClose, children, wide, size }) {
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', h);
@@ -75,7 +75,7 @@ export function Modal({ title, onClose, children, wide }) {
   }, [onClose]);
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal ${wide ? 'wide' : ''} ${size || ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
           <button className="icon" onClick={onClose} aria-label="Fechar">✕</button>
@@ -100,10 +100,27 @@ export function Badge({ kind = 'gray', children }) {
   return <span className={`badge ${kind}`}>{children}</span>;
 }
 
-export function ExpiryBadge({ expiry }) {
-  if (!expiry || expiry.status === 'ok') return null;
-  if (expiry.status === 'expirado') return <Badge kind="red">Expirado</Badge>;
-  return <Badge kind="orange">{expiry.days === 0 ? 'Expira hoje' : `Expira em ${expiry.days} d`}</Badge>;
+// ⓘ com uma explicação curta. Abre ao passar o rato ou ao tocar (funciona dentro de uma linha clicável).
+export function InfoTip({ text, label = 'Mais informação' }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  const toggle = (e) => { e.preventDefault(); e.stopPropagation(); setOpen((o) => !o); };
+  return (
+    <span className="info-tip" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={toggle}>i</button>
+      {open && <span className="info-bubble" role="tooltip">{text}</span>}
+    </span>
+  );
+}
+
+// Barra de ferramentas de uma página: filtros/separadores à esquerda, botões à direita, na mesma linha
+export function Toolbar({ children, actions }) {
+  return (
+    <div className="toolbar">
+      <div className="toolbar-main">{children}</div>
+      {actions && <div className="toolbar-actions">{actions}</div>}
+    </div>
+  );
 }
 
 export function PageHead({ title, children }) {

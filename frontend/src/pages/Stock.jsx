@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, DEFAULT_CATEGORIES, Field, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDate, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, DEFAULT_CATEGORIES, Field, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 
 const LEVELS = [['ok', 'Há'], ['pouco', 'Pouco'], ['acabou', 'Acabou']];
@@ -20,17 +20,19 @@ export const canEditProduct = (can, p) => can('orders:create') || (p.supplier_ki
 
 export default function Stock() {
   const { can } = useAuth();
-  const [params, setParams] = useSearchParams(); // ?produto=nome pesquisa; ?editar=id abre a ficha do produto
+  // ?produto=nome pesquisa; ?editar=id abre a ficha; ?baixo=1 só stock baixo; ?fornecedor=id produtos de um fornecedor
+  const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState(params.get('produto') || '');
   const [category, setCategory] = useState('');
-  const [onlyLow, setOnlyLow] = useState(false);
+  const [onlyLow, setOnlyLow] = useState(params.get('baixo') === '1');
+  const [supplier, setSupplier] = useState(params.get('fornecedor') || '');
   const [msg, setMsg] = useState('');
   const [editing, setEditing] = useState(null); // produto ou {} (novo)
   const [moving, setMoving] = useState(null); // produto
   const [history, setHistory] = useState(null); // produto
   const [pricing, setPricing] = useState(null); // produto (corrigir último preço)
 
-  const qs = new URLSearchParams({ ...(search && { search }), ...(category && { category }), ...(onlyLow && { low: '1' }) }).toString();
+  const qs = new URLSearchParams({ ...(search && { search }), ...(category && { category }), ...(onlyLow && { low: '1' }), ...(supplier && { supplier }) }).toString();
   const products = useLoad(() => get(`/products?${qs}`), [qs]);
   const categories = useLoad(() => get('/products/categories'));
   const suppliers = useLoad(() => get('/suppliers'));
@@ -67,6 +69,10 @@ export default function Stock() {
           <option value="">Todas as categorias</option>
           {allCategories.map((c) => <option key={c}>{c}</option>)}
         </select>
+        <select value={supplier} onChange={(e) => setSupplier(e.target.value)} aria-label="Fornecedor">
+          <option value="">Todos os fornecedores</option>
+          {(suppliers.data || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
         <label className="check"><input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} /> Só stock baixo</label>
         <span className="spacer" />
         <button className="btn primary" onClick={() => setEditing({})}>+ Novo produto</button>
@@ -77,18 +83,18 @@ export default function Stock() {
         <div className="table-wrap">
           <table className="stock-table">
             <thead>
-              <tr><th>Produto</th><th>Categoria</th><th className="num">Quantidade</th><th className="num">Mínimo</th>{can('costs:read') && <th className="num">Custo médio</th>}<th>Prazo</th><th>Fornecedor</th><th /></tr>
+              <tr><th>Produto</th><th>Categoria</th><th className="num">Quantidade</th>{can('costs:read') && <th className="num">Custo médio</th>}<th>Fornecedor</th><th /></tr>
             </thead>
             <tbody>
-              {products.data.length === 0 && <tr><td colSpan="8" className="muted">Nenhum produto encontrado.</td></tr>}
+              {products.data.length === 0 && <tr><td colSpan="6" className="muted">Nenhum produto encontrado.</td></tr>}
               {products.data.map((p) => (
                 <tr key={p.id}>
                   <td data-label="Produto"><strong>{p.name}</strong></td>
                   <td data-label="Categoria">{p.category}</td>
                   <td data-label="Quantidade" className="num">
-                    {p.track_mode === 'sem_stock' ? <span className="muted">só vendas</span> : p.track_mode === 'nivel' ? (
+                    {p.track_mode === 'nivel' ? (
                       <span className="qty-cell">
-                        <span className="qty-flag">{p.low && <Badge kind="red">Baixo</Badge>}</span>
+                        {/* por nível: "pouco" / "acabou" já têm cor; o aviso "Baixo" é só para quantidades */}
                         <select className={`level-select ${p.stock_level}`} value={p.stock_level} onChange={(e) => setLevel(p, e.target.value)} aria-label={`Nível de ${p.name}`}>
                           {LEVELS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
                         </select>
@@ -100,11 +106,7 @@ export default function Stock() {
                       </span>
                     )}
                   </td>
-                  <td data-label="Mínimo" className="num">{p.track_mode !== 'quantidade' ? '—' : fmtQty(p.min_qty, p.unit)}</td>
                   {can('costs:read') && <td data-label="Custo médio" className="num">{p.unit_cost == null ? '—' : `${fmtEur(p.unit_cost)}/${p.unit}`}</td>}
-                  <td data-label="Prazo">
-                    {p.shelf_days ? <>dura {p.shelf_days} d{p.last_delivery ? <small className="muted"> · entrega {fmtDate(p.last_delivery)}</small> : null} {p.shelf?.status === 'passou' && <Badge kind="red">Passou o prazo</Badge>}{p.shelf?.status === 'ultimo_dia' && <Badge kind="orange">Último dia</Badge>}</> : '—'}
-                  </td>
                   <td data-label="Fornecedor">{p.supplier_name || '—'}</td>
                   <td className="row-actions">
                     <span className="row-actions-slot">
@@ -148,25 +150,31 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     category: product.category || '',
     unit: product.unit || 'un',
     track_mode: product.track_mode || 'quantidade',
-    order_qty: product.order_qty ?? '',
     unit_cost: product.unit_cost ?? '',
     qty: '',
-    min_qty: product.min_qty ?? 0,
-    shelf_days: product.shelf_days ?? '',
     supplier_id: product.supplier_id || '',
     for_sale: !!product.for_sale,
+    sale_price: product.sale_price ?? '',
+    pack_size: product.pack_size ?? '',
+    pack_name: product.pack_name || 'caixa',
+    daily_qty: product.daily_qty ?? '',
   });
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const sup = suppliers.find((x) => String(x.id) === String(f.supplier_id));
+  const enc = sup?.kind === 'encomenda';
+  const daily = enc && sup?.delivery_mode === 'diario';
+  const opt = (v) => (v === '' || v == null ? null : v);
 
   async function submit(e) {
     e.preventDefault();
     setError('');
     const body = {
-      name: f.name, category: f.category, unit: f.unit, min_qty: f.min_qty,
-      shelf_days: f.shelf_days === '' ? null : f.shelf_days, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
-      track_mode: f.track_mode, order_qty: f.order_qty === '' ? null : f.order_qty,
-      ...(can('orders:create') || isNew ? { unit_cost: f.unit_cost === '' ? null : f.unit_cost } : {}),
+      name: f.name, category: f.category, unit: f.unit, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
+      track_mode: f.track_mode, sale_price: f.for_sale ? opt(f.sale_price) : null,
+      pack_size: enc && !daily ? opt(f.pack_size) : null, pack_name: f.pack_name,
+      daily_qty: daily && f.track_mode === 'quantidade' ? opt(f.daily_qty) : null,
+      ...(can('orders:create') || isNew ? { unit_cost: opt(f.unit_cost) } : {}),
       ...(isNew && f.qty !== '' && f.track_mode === 'quantidade' ? { qty: f.qty } : {}),
     };
     try {
@@ -182,29 +190,44 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
         <Field label="Nome"><input value={f.name} onChange={set('name')} required autoFocus /></Field>
         <div className="form-grid">
           <Field label="Categoria"><SelectOther value={f.category} onChange={(v) => setF((x) => ({ ...x, category: v }))} options={categories} placeholder="Nova categoria" required /></Field>
-          <Field label="Unidade"><SelectOther value={f.unit} onChange={(v) => setF((x) => ({ ...x, unit: v }))} options={UNITS} placeholder="Nova unidade" required /></Field>
+          <Field label="Unidade" hint="O que se pesa: kg, g ou l. Bebidas, bolos e chocolates: un."><SelectOther value={f.unit} onChange={(v) => setF((x) => ({ ...x, unit: v }))} options={UNITS} placeholder="Nova unidade" required /></Field>
         </div>
         <Field label="Como controlar o stock?">
           <select value={f.track_mode} onChange={set('track_mode')}>
             <option value="quantidade">Por quantidade (kg, l, unidades…)</option>
             <option value="nivel">Por nível: há / pouco / acabou (sal, açúcar…)</option>
-            <option value="sem_stock">Sem stock: feito no café, só vendas (tosta mista…)</option>
           </select>
         </Field>
         <div className="form-grid">
-          {f.track_mode === 'quantidade' && <Field label="Mínimo extra (além do que o plano precisa)"><input inputMode="decimal" value={f.min_qty} onChange={set('min_qty')} placeholder="ex.: 1 na despensa, 0 na carne" /></Field>}
           {(can('orders:create') || isNew) && f.track_mode === 'quantidade' && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
           {isNew && f.track_mode === 'quantidade' && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
-
           <Field label="Fornecedor">
             <select value={f.supplier_id} onChange={set('supplier_id')}>
               <option value="">— nenhum —</option>
               {suppliers.filter((s) => can('orders:create') || s.kind === 'compra').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
-          <Field label="Dura (dias)"><input inputMode="numeric" value={f.shelf_days} onChange={set('shelf_days')} placeholder="opcional" /></Field>
+          {enc && !daily && (
+            <Field label="Embalagem do fornecedor (opcional)" hint="Ex.: grade de 24. O stock conta unidades; as encomendas mostram as embalagens.">
+              <span className="entry">
+                <select value={f.pack_name} onChange={set('pack_name')} aria-label="Tipo de embalagem">
+                  {['caixa', 'grade', 'pack'].map((x) => <option key={x}>{x}</option>)}
+                </select>
+                <span>de</span>
+                <input className="qty" inputMode="numeric" value={f.pack_size} onChange={set('pack_size')} placeholder="24" aria-label="Unidades por embalagem" />
+              </span>
+            </Field>
+          )}
+          {daily && f.track_mode === 'quantidade' && (
+            <Field label={`Entrega diária (${f.unit})`} hint="O que costuma chegar todos os dias. Aparece em A chegar para confirmar.">
+              <input inputMode="decimal" value={f.daily_qty} onChange={set('daily_qty')} placeholder="Ex.: 60" />
+            </Field>
+          )}
         </div>
-        <label className="check" style={{ marginTop: '.75rem' }}><input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas</label>
+        <label className="check" style={{ marginTop: '.75rem' }}>
+          <input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas <span className="muted small-text">(vendido ao balcão: aparece na página Vendas para registar o que se vende)</span>
+        </label>
+        {f.for_sale && <Field label="Preço de venda (€)"><input inputMode="decimal" value={f.sale_price} onChange={set('sale_price')} placeholder="Ex.: 1,20" /></Field>}
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
           <button className="btn primary">Guardar</button>

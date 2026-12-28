@@ -14,7 +14,7 @@ export function displayUnit(n, unit) {
 }
 
 // Plural das unidades que são palavras: 1 caixa, 2 caixas; 1 garrafa, 3 garrafas
-const PLURAL = { caixa: 'caixas', lata: 'latas', garrafa: 'garrafas', pacote: 'pacotes', saco: 'sacos', ramo: 'ramos', embalagem: 'embalagens', barril: 'barris' };
+const PLURAL = { caixa: 'caixas', lata: 'latas', garrafa: 'garrafas', pacote: 'pacotes', saco: 'sacos', ramo: 'ramos', embalagem: 'embalagens', barril: 'barris', grade: 'grades', pack: 'packs' };
 export const unitLabel = (unit, n) => (Math.abs(Number(n)) !== 1 && PLURAL[unit] ? PLURAL[unit] : unit);
 
 export function fmtQty(n, unit) {
@@ -26,3 +26,12 @@ export function fmtQty(n, unit) {
 
 // Valor escrito na unidade de apresentação -> unidade base (200 g -> 0,2 kg)
 export const toBase = (value, factor) => Number(value) / (factor || 1);
+
+// Quantidade com a embalagem do fornecedor: 480 un (20 grades)
+export function fmtPack(n, unit, packSize, packName) {
+  const base = fmtQty(n, unit);
+  const size = Number(packSize) || 0;
+  if (!size || !(Number(n) > 0)) return base;
+  const packs = Math.round((Number(n) / size) * 10) / 10;
+  return `${base} (${num(packs)} ${unitLabel(packName || 'caixa', packs)})`;
+}

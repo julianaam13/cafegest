@@ -22,3 +22,11 @@ test('conversão de volta para a unidade base ao gravar', () => {
   assert.equal(toBase('200', d.factor), 0.2);
   assert.equal(toBase('1,5'.replace(',', '.'), 1), 1.5);
 });
+
+test('embalagens: 480 un = 20 grades; 30 un = 1 caixa; sem embalagem fica só a quantidade', async () => {
+  const { fmtPack } = await import('../src/lib/units.js');
+  assert.equal(fmtPack(480, 'un', 24, 'grade'), '480 un (20 grades)');
+  assert.equal(fmtPack(30, 'un', 30, 'caixa'), '30 un (1 caixa)');
+  assert.equal(fmtPack(36, 'un', 24, 'pack'), '36 un (1,5 packs)');
+  assert.equal(fmtPack(2.5, 'kg', null, null), '2,5 kg');
+});

@@ -129,7 +129,7 @@ tr.warn td { background: color-mix(in srgb, var(--orange) 12%, transparent); }
 /* Estatísticas */
 .stat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 6.5rem; gap: .6rem; align-items: center; padding: .25rem 0; }
 .stat-row > :last-child { text-align: right; white-space: nowrap; }
-.stat-row.wide-num { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 10rem; }
+.stat-row.wide-num { grid-template-columns: 8rem minmax(0, 1fr) 15rem; }
 .bar { height: 10px; background: var(--bg); border-radius: 99px; overflow: hidden; }
 .bar-fill { height: 100%; background: var(--blue); border-radius: 99px; }
 .bar-fill.gray { background: var(--gray); }
@@ -494,3 +494,64 @@ input.qty.warn { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange
 .supplier-shop { min-height: 4.6em; }
 .stock-table td { white-space: nowrap; }
 .see-all, .link.small-text { color: var(--text); }
+
+/* ---------- Ronda 6 ---------- */
+/* Início do gerente: Hoje a toda a altura; Ajustar doses e Stock baixo em cima; Encomendas (2 colunas) em baixo */
+.dash.mgr { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; }
+.dash.mgr > .card { height: 100%; }
+.dash.mgr .dash-today { grid-row: span 2; max-height: 52rem; overflow: auto; }
+.dash.mgr .dash-orders { grid-column: span 2; }
+.dash-orders .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.2rem; }
+.dash-orders .split > div + div { border-left: 1px solid var(--line); padding-left: 1.2rem; }
+@media (max-width: 1200px) {
+  .dash.mgr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash.mgr .dash-today { grid-row: auto; }
+}
+@media (max-width: 800px) {
+  .dash.mgr { grid-template-columns: 1fr; }
+  .dash.mgr .dash-orders { grid-column: auto; }
+  .dash-orders .split { grid-template-columns: 1fr; }
+  .dash-orders .split > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: .8rem; }
+}
+.dash .see-all { display: inline-block; margin-top: .4rem; }
+.nowrap { white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.items-list li { align-items: baseline; }
+.items-list li > .muted { flex: none; }
+
+/* ⓘ informativo */
+.info-tip { position: relative; display: inline-flex; vertical-align: middle; }
+.info-btn { width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 1px solid var(--muted); background: transparent; color: var(--muted);
+  font: 700 .72rem/1 Georgia, serif; font-style: italic; display: inline-flex; align-items: center; justify-content: center; cursor: help; padding: 0; margin-left: .2rem; }
+.info-btn:hover, .info-btn[aria-expanded="true"] { border-color: var(--text); color: var(--text); }
+.info-bubble { position: absolute; z-index: 40; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); width: max-content; max-width: 22rem;
+  background: var(--card, #2a2420); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .65rem;
+  font-size: .85rem; font-weight: 400; font-style: normal; line-height: 1.35; white-space: normal; box-shadow: 0 6px 20px rgba(0,0,0,.35); text-align: left; }
+
+/* Barra de ferramentas: filtros / separadores à esquerda e botões à direita, na mesma linha */
+.toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.toolbar-main { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.toolbar-main .tabs { margin-bottom: 0; }
+.toolbar-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.toolbar input[type="search"], .toolbar .search { min-width: 14rem; }
+
+/* Botões de navegação do assistente (fazer outra coisa, terminar, voltar): contorno laranja */
+.btn.nav { border-color: var(--brand); }
+.btn.nav:hover { background: var(--brand); color: var(--on-brand); }
+
+/* Guardar por linha nas Vendas: laranja quando há alteração */
+.btn.row-save { min-width: 5.5rem; }
+.btn.row-save:disabled { opacity: .45; }
+.btn.row-save.dirty { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.readonly-num { display: inline-block; min-width: 3rem; text-align: right; color: var(--muted); }
+
+/* Épocas festivas: já encomendado este ano */
+.season-card.done { opacity: .55; filter: grayscale(.6); }
+.modal.medium { max-width: 600px; }
+.name-with-menu { display: inline-flex; align-items: center; gap: .3rem; }
+/* Stock: o seletor "Há / Pouco / Acabou" com a mesma altura das outras linhas (fica alinhado) */
+.stock-table .level-select { box-sizing: border-box; height: 1.9rem; padding: 0 .35rem 0 .45rem; }
+.stock-table .qty-cell { box-sizing: border-box; vertical-align: middle; }
+.stock-table td.num { line-height: 1.9rem; }
+.supplier-products { border-top: 1px solid var(--line); margin: .3rem 0 .6rem; padding-top: .4rem; max-height: 16rem; overflow: auto; }
+.order-row .buy-unit { white-space: nowrap; }

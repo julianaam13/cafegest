@@ -156,7 +156,7 @@ export function NewProduct({ initialName = '', onCreated, onCancel }) {
     if (!name.trim()) { setError('Escreva o nome do produto.'); return; }
     setBusy(true); setError('');
     try {
-      const r = await post('/products', { name: name.trim(), category, unit, min_qty: 0 });
+      const r = await post('/products', { name: name.trim(), category, unit });
       onCreated({ id: r.id, name: name.trim(), unit, category, track_mode: 'quantidade' });
     } catch (e) { setError(e.message); setBusy(false); }
   }

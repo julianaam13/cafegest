@@ -3,11 +3,11 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
-  Alert, Badge, Field, Loading, Modal, PageHead, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, Notice,
+  Alert, Badge, Field, Loading, Modal, PageHead, Toolbar, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, Notice,
 } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 import {
-  ChangeWhen, ConflictChoices, IngredientRows, addToPlan, buildItems, dayLong, dayShort, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek, toNum,
+  ChangeWhen, ConflictChoices, IngredientRows, addToPlan, buildItems, dayLong, dayShort, norm, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek, toNum,
 } from '../lib/recipeTools.jsx';
 
 export default function Plan() {
@@ -15,25 +15,20 @@ export default function Plan() {
   const [params] = useSearchParams();
   const tabs = [['semana', 'Plano da semana'], ...(can('recipes:write') ? [['receitas', 'Receitas']] : [])];
   const [tab, setTab] = useState(tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'semana');
-  const [newRecipe, setNewRecipe] = useState(0); // "+ Nova receita" no topo da página
   const [week, setWeek] = useState(mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(params.get('semana') || '') ? params.get('semana') : todayLocal()));
 
   return (
     <>
       {params.get('tab') === 'compras' && <Navigate to="/lista-compras" replace />}
-      <PageHead title={can('recipes:write') ? 'Planeamento e Receitas' : 'Plano da semana'}>
-        {tab === 'receitas' && can('recipes:write') && (
-          <>
-            <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>
-            <button className="btn primary" onClick={() => setNewRecipe((n) => n + 1)}>+ Nova receita</button>
-          </>
-        )}
-      </PageHead>
-      <div className="tabs" role="tablist">
-        {tabs.map(([k, t]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
-        ))}
-      </div>
+      <PageHead title={can('recipes:write') ? 'Planeamento e Receitas' : 'Plano da semana'} />
+      {/* O stock só tem o plano: sem separadores */}
+      {tabs.length > 1 && (
+        <div className="tabs" role="tablist">
+          {tabs.map(([k, t]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
+          ))}
+        </div>
+      )}
       {tab !== 'receitas' && (
         <div className="week-nav">
           <button className="btn small" onClick={() => setWeek(addDays(week, -7))}>← Semana anterior</button>
@@ -42,7 +37,7 @@ export default function Plan() {
         </div>
       )}
       {tab === 'semana' && <WeekPlan week={week} canEdit={can('plan:write')} showItems />}
-      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} newRecipe={newRecipe} />}
+      {tab === 'receitas' && <Recipes canEdit={can('recipes:write')} openId={Number(params.get('receita')) || null} />}
     </>
   );
 }
@@ -180,12 +175,14 @@ function WeekPlan({ week, canEdit, showItems }) {
                             <option value="">— escolher prato —</option>
                             {recipes.data.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                           </select>
-                          <input type="number" min="1" value={e.portions} aria-label="Doses"
-                            onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: Number(ev.target.value) } : x))} />
+                          {kindOf(e.recipe_id) === 'diario' ? <span className="muted small-text">por dia</span> : (
+                            <input type="number" min="1" value={e.portions} aria-label="Doses"
+                              onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: Number(ev.target.value) } : x))} />
+                          )}
                           <button className="icon" aria-label="Remover" onClick={() => { edit(entries.filter((_, j) => j !== idx)); setDup(null); }}>✕</button>
                         </>
                       ) : (
-                        <span>{nameOf(e.recipe_id)} <Badge>{e.portions} doses</Badge></span>
+                        <span>{nameOf(e.recipe_id)} {kindOf(e.recipe_id) !== 'diario' && <Badge>{e.portions} doses</Badge>}</span>
                       )}
                     </div>
                     {dup?.idx === idx && (
@@ -222,11 +219,11 @@ function WeekPlan({ week, canEdit, showItems }) {
         </div>
       )}
       {copy?.step === 'ask' && (
-        <Modal title="Copiar da semana anterior" onClose={() => setCopy(null)}>
+        <Modal title="Copiar da semana anterior" onClose={() => setCopy(null)} size="medium">
           <p>Esta semana já tem pratos planeados:</p>
           <ul className="list">
             {entries.filter((e) => !isPast(e.day_of_week) && e.recipe_id).map((e, k) => (
-              <li key={k}><span>{dayShort(dateOf(e.day_of_week))} — {nameOf(e.recipe_id)}</span><span className="muted">{e.portions} doses</span></li>
+              <li key={k}><span>{dayShort(dateOf(e.day_of_week))} — {nameOf(e.recipe_id)}</span><span className="muted">{kindOf(e.recipe_id) === 'diario' ? 'por dia' : `${e.portions} doses`}</span></li>
             ))}
           </ul>
           <p>A semana anterior tem {copy.prev.length} prato(s) para os dias que faltam.</p>
@@ -296,7 +293,7 @@ function Agenda({ week, today, entries, kindOf, showItems }) {
                         {showItems && e.items?.length ? (
                           <details>
                             <summary>{e.recipe_name}{k !== 'diario' && <span className="muted"> · {e.portions}</span>}</summary>
-                            <ul className="items-list">{e.items.map((it) => <li key={it.product_id}>{it.name} <span className="muted">{fmtQty(it.qty, it.unit)}</span></li>)}</ul>
+                            <ul className="items-list">{e.items.map((it) => <li key={it.product_id}><span className="ellipsis" title={it.name}>{it.name}</span> <span className="muted nowrap">{fmtQty(it.qty, it.unit)}</span></li>)}</ul>
                           </details>
                         ) : (
                           <>{e.recipe_name}{k !== 'diario' && <span className="muted"> · {e.portions}</span>}</>
@@ -318,7 +315,7 @@ function Agenda({ week, today, entries, kindOf, showItems }) {
 // Lista simples: nome · custo por dose · preço · margem. Abrir mostra os ingredientes com quantidade e custo.
 // (O consumo por semana passou para Estatísticas → Custos.)
 export const KIND_LABEL = { prato: 'Prato', sopa: 'Sopa', diario: 'Todos os dias' };
-function Recipes({ canEdit, openId, newRecipe }) {
+function Recipes({ canEdit, openId }) {
   const { can } = useAuth();
   const showMoney = can('stats:read');
   const list = useLoad(() => get('/recipes'));
@@ -327,6 +324,7 @@ function Recipes({ canEdit, openId, newRecipe }) {
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('success');
   const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
 
   async function open(r, edit = false) {
     // pratos do dia: 6 € por omissão (pode mudar-se)
@@ -336,7 +334,6 @@ function Recipes({ canEdit, openId, newRecipe }) {
       if (edit) { setViewing(null); setEditing(full); } else setViewing({ ...full, summary: list.data?.find((x) => x.id === r.id) });
     } catch (e) { setKind('error'); setMsg(e.message); }
   }
-  useEffect(() => { if (newRecipe) open({}); }, [newRecipe]); // eslint-disable-line react-hooks/exhaustive-deps
   // Vindo do assistente ("Ver na página de receitas"): abre logo essa receita
   useEffect(() => { if (openId) open({ id: openId }); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -345,15 +342,22 @@ function Recipes({ canEdit, openId, newRecipe }) {
     try { await del(`/recipes/${r.id}`); setViewing(null); setKind('success'); setMsg('Receita apagada.'); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
   }
 
-  const rows = (list.data || []).filter((r) => !filter || r.kind === filter);
+  const q = norm(search);
+  const rows = (list.data || []).filter((r) => (!filter || r.kind === filter) && (!q || norm(r.name).includes(q)));
   return (
     <>
-      <div className="actions tab-actions">
+      <Toolbar actions={canEdit && (
+        <>
+          <Link to="/assistente?fluxo=receita" className="btn">Criar com o assistente</Link>
+          <button className="btn primary" onClick={() => open({})}>+ Nova receita</button>
+        </>
+      )}>
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Tipo de receita">
           <option value="">Todas</option>
           <option value="prato">Pratos</option><option value="sopa">Sopas</option><option value="diario">Todos os dias</option>
         </select>
-      </div>
+        <input type="search" className="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Procurar receita…" aria-label="Procurar receita" />
+      </Toolbar>
       <Notice kind={kind}>{msg}</Notice>
       <Loading state={list} />
       {list.data && (
@@ -433,7 +437,7 @@ function RecipeView({ recipe, canEdit, showMoney, onClose, onEdit, onDelete, onP
           <div><small className="muted">Custo para {n} doses</small><strong>{fmtEur(perDose * n)}</strong></div>
         </div>
       )}
-      <div className="doses-box">
+      {recipe.kind === 'diario' ? <p className="muted">Acompanhamento de todos os dias: quantidades gastas por dia.</p> : <div className="doses-box">
         <label className="entry">
           <span>Quantidades para</span>
           <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => setDoses(e.target.value)} aria-label="Doses" />
@@ -443,10 +447,10 @@ function RecipeView({ recipe, canEdit, showMoney, onClose, onEdit, onDelete, onP
           {pd ? `${pd.upcoming ? 'No plano de' : 'Da última vez, em'} ${dayLong(pd.date)}: ${pd.portions} doses.` : 'Este prato ainda não está no plano.'}
           {changed && ' Só para ver: a receita não muda.'}
         </span>
-      </div>
+      </div>}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Ingrediente</th><th className="num">Para {n} doses</th>{changed && <th className="num">Diferença</th>}{showMoney && <th className="num">Custo</th>}</tr></thead>
+          <thead><tr><th>Ingrediente</th><th className="num">{recipe.kind === 'diario' ? 'Por dia' : `Para ${n} doses`}</th>{changed && <th className="num">Diferença</th>}{showMoney && <th className="num">Custo</th>}</tr></thead>
           <tbody>
             {recipe.items.length === 0 && <tr><td colSpan="4" className="muted">Sem ingredientes.</td></tr>}
             {recipe.items.map((i) => (
@@ -494,7 +498,8 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
   const [rkind, setRkind] = useState(recipe.kind || 'prato');
   const [name, setName] = useState(recipe.name);
-  const planDoses = recipe.plan_doses?.portions || 1;
+  const daily = (recipe.kind || 'prato') === 'diario';
+  const planDoses = daily ? 1 : (recipe.plan_doses?.portions || 1);
   const [doses, setDoses] = useState(String(recipe.id ? planDoses : 1));
   const [rows, setRows] = useState(() => (recipe.items.length
     ? recipe.items.map((i) => rowFromPerDose(i.product_id, i.qty, i.unit, recipe.id ? planDoses : 1))
@@ -527,7 +532,8 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
     setBusy(true);
     try {
       if (recipe.id) {
-        if (!sameItems(b.items, recipe.items)) { setPending({ body }); setStep('when'); setBusy(false); return; }
+        // Só pergunta a partir de quando muda se o prato está no plano (senão não interfere com nada)
+        if (!sameItems(b.items, recipe.items) && recipe.plan_doses?.upcoming) { setPending({ body }); setStep('when'); setBusy(false); return; }
         await put(`/recipes/${recipe.id}`, body);
         await afterSave(recipe.id, 'Receita guardada.');
       } else {
@@ -573,17 +579,17 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
             <Field label="Pratos por semana (estimativa)"><input inputMode="numeric" value={weeklyEst} onChange={(e) => setWeeklyEst(e.target.value)} disabled={!canEdit} placeholder="Ex.: 40" /></Field>
           </div>
         )}
-        <h3>Ingredientes</h3>
-        <div className={recipe.id ? 'doses-box info' : 'entry'}>
-          <span className="entry">
+        <h3>Ingredientes {(rkind === 'diario' || daily)
+          ? <small className="muted">(quantidade gasta por dia)</small>
+          : recipe.id && <small className="muted">(para {planDoses} dose{planDoses === 1 ? '' : 's'})</small>}</h3>
+        {!recipe.id && rkind !== 'diario' && (
+          <div className="entry">
             <span>Quantidades para</span>
             <input className="qty" type="number" min="1" max="1000" value={doses} onChange={(e) => changeDoses(e.target.value)} aria-label="Quantidades para quantas doses" />
             <span>dose(s)</span>
-          </span>
-          <span className="muted small-text">{recipe.id
-            ? `Informativo: ${recipe.plan_doses ? `são as doses do plano (${dayShort(recipe.plan_doses.date)})` : 'o prato ainda não está no plano'}. Mudar as doses só muda o que se vê; para mudar o plano use "Mudar o plano" ao abrir a receita.`
-            : 'Escreva as quantidades para este número de doses; a app guarda-as por dose.'}</span>
-        </div>
+            <span className="muted small-text">A app guarda-as por dose.</span>
+          </div>
+        )}
         {products && (
           <IngredientRows rows={rows} setRows={setRows} products={products} setProducts={setProducts}
             averages={avgs.data || []} doses={doses} canEdit={canEdit} />

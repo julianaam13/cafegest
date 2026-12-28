@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, addDays, downloadBlob, fmtDate, mondayOf, todayLocal, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, Field, InfoTip, Loading, Modal, PageHead, RowMenu, Toolbar, downloadBlob, useLoad, Notice } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { fmtQty } from '../lib/units.js';
-import { ProductSearch } from '../lib/recipeTools.jsx';
+import { ProductSearch, dayShort } from '../lib/recipeTools.jsx';
+import { whyText } from '../lib/orderWhy.js';
 import Orders from './Orders.jsx';
 
 // Compras e Encomendas: dois separadores.
@@ -16,23 +17,13 @@ export default function Purchases({ tab }) {
   const nav = useNavigate();
   const manager = can('orders:read');
   const current = manager ? tab : 'compras';
-  const [week, setWeek] = useState(mondayOf(todayLocal()));
   const [creating, setCreating] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [tools, setTools] = useState(null); // { pdf, copy } da lista de compras
+  const [asking, setAsking] = useState(null); // null | {} | { product, qty } (pedido novo ou a mudar)
+  const [tools, setTools] = useState(null); // { pdf, copy, range } da lista de compras
 
   return (
     <>
-      <PageHead title="Compras e Encomendas">
-        {current === 'compras' && tools && (
-          <>
-            <button className="btn" onClick={tools.pdf}>Descarregar PDF</button>
-            <button className="btn" onClick={tools.copy}>Copiar como texto</button>
-          </>
-        )}
-        {current === 'compras' && can('orders:create') && <button className="btn primary" onClick={() => setAsking(true)}>+ Pedir compra</button>}
-        {current === 'encomendas' && can('orders:create') && <button className="btn primary" onClick={() => setCreating(true)}>+ Nova encomenda</button>}
-      </PageHead>
+      <PageHead title="Compras e Encomendas" />
       {manager && (
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={current === 'compras'} className={current === 'compras' ? 'active' : ''} onClick={() => nav('/lista-compras')}>Compras</button>
@@ -41,52 +32,70 @@ export default function Purchases({ tab }) {
       )}
       {current === 'compras' && (
         <>
-          <div className="week-nav">
-            <button className="btn small" onClick={() => setWeek(addDays(week, -7))}>← Semana anterior</button>
-            <strong>Semana de {fmtDate(week)} a {fmtDate(addDays(week, 6))}</strong>
-            <button className="btn small" onClick={() => setWeek(addDays(week, 7))}>Semana seguinte →</button>
-          </div>
-          <Shopping week={week} asking={asking} setAsking={setAsking} setTools={setTools} />
+          <Toolbar actions={(
+            <>
+              {tools?.pdf && <button className="btn" onClick={tools.pdf}>Descarregar PDF</button>}
+              {tools?.copy && <button className="btn" onClick={tools.copy}>Copiar como texto</button>}
+              {can('orders:create') && <button className="btn primary" onClick={() => setAsking({})}>+ Pedir compra</button>}
+            </>
+          )}>
+            <strong>{tools?.range || 'Lista de compras'}</strong>
+          </Toolbar>
+          <Shopping asking={asking} setAsking={setAsking} setTools={setTools} />
         </>
       )}
-      {current === 'encomendas' && <Orders creating={creating} setCreating={setCreating} />}
+      {current === 'encomendas' && (
+        <>
+          <Toolbar actions={can('orders:create') && <button className="btn primary" onClick={() => setCreating(true)}>+ Nova encomenda</button>}>
+            <strong>Encomendas aos fornecedores</strong>
+          </Toolbar>
+          <Orders creating={creating} setCreating={setCreating} />
+        </>
+      )}
     </>
   );
 }
 
 const REASONS = {
-  falta_plano: ['red', 'Não chega para o plano'],
-  abaixo_minimo_apos_plano: ['orange', 'Fica abaixo do mínimo'],
-  stock_baixo: ['orange', 'Abaixo do mínimo'],
+  plano: ['red', 'Para o plano'],
   pedido: ['blue', 'Pedido do gerente'],
 };
 const LEVEL_LABEL = { pouco: 'Pouco', acabou: 'Acabou' };
 
-// Lista de compras do supermercado: o que o plano da semana precisa + mínimo - stock, os produtos por nível em
-// "pouco"/"acabou" (sem quantidade: quem compra escreve) e os pedidos do gerente (uma só linha por produto).
-function Shopping({ week, asking, setAsking, setTools }) {
+// Lista de compras do supermercado: o que o plano ainda gasta de hoje até ao fim da semana - stock, os produtos por
+// nível em "pouco"/"acabou" (o gerente diz quanto) e os pedidos do gerente (uma só linha por produto).
+function Shopping({ asking, setAsking, setTools }) {
   const { can } = useAuth();
-  const list = useLoad(() => get(`/shopping-list?week=${week}`), [week]);
+  const manager = can('orders:create');
+  const list = useLoad(() => get('/shopping-list'));
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('success');
+  const [levelQty, setLevelQty] = useState({});
   const d = list.data;
-  const lines = d ? [...d.items, ...d.restock.map((i) => ({ ...i, restock: true }))].filter((l) => l.supplier_kind !== 'encomenda')
+  const lines = d ? [...d.items, ...d.restock.map((i) => ({ ...i, restock: true }))]
     .sort((a, b) => a.name.localeCompare(b.name, 'pt')) : [];
+  const range = d ? (d.start === d.end ? `Para ${dayShort(d.start)}` : `De ${dayShort(d.start)} a ${dayShort(d.end)}`) : '';
 
-  const title = `Lista de compras — semana de ${fmtDate(week)}`;
+  const title = `Lista de compras — ${range.toLowerCase()}`;
   const groups = () => [{ supplier: 'Supermercado', lines: lines.map((l) => ({ name: l.name, qty: l.to_buy == null ? '' : fmtQty(l.to_buy, l.unit), unit: '' })) }];
   async function pdf() {
-    try { downloadBlob(`lista-compras-${week}.pdf`, await buildShoppingPdf({ title, groups: groups() })); } catch (e) { setKind('error'); setMsg(e.message || 'Não foi possível gerar o PDF.'); }
+    try { downloadBlob(`lista-compras-${d.start}.pdf`, await buildShoppingPdf({ title, groups: groups() })); } catch (e) { setKind('error'); setMsg(e.message || 'Não foi possível gerar o PDF.'); }
   }
   async function copy() {
     try { await navigator.clipboard.writeText(shoppingText({ title, groups: groups() })); setKind('success'); setMsg('Lista copiada. Cole-a no WhatsApp.'); } catch { setKind('error'); setMsg('Não foi possível copiar. Use o PDF.'); }
   }
-  // "Descarregar PDF" e "Copiar como texto" ficam no topo da página, ao lado do título
-  useEffect(() => { setTools(d && lines.length ? { pdf, copy } : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Descarregar PDF" e "Copiar como texto" ficam na barra de cima, ao nível dos filtros
+  useEffect(() => { setTools(d ? { range, ...(lines.length ? { pdf, copy } : {}) } : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function cancelRequest(l) {
     if (!window.confirm(`Tirar o pedido de ${l.name} da lista?`)) return;
     try { await del(`/shopping-requests/${l.request.id}`); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
+  }
+  // Produto por nível: o gerente diz quanto comprar (fica um pedido com essa quantidade)
+  async function setLevel(l) {
+    const n = Number(String(levelQty[l.product_id] || '').replace(',', '.'));
+    if (!(n > 0)) { setKind('error'); setMsg('Escreva a quantidade a comprar.'); return; }
+    try { await post('/shopping-requests', { product_id: l.product_id, qty: n, note: l.request?.note || null }); setKind('success'); setMsg(`${l.name}: comprar ${fmtQty(n, l.unit)}.`); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
   }
 
   return (
@@ -95,7 +104,7 @@ function Shopping({ week, asking, setAsking, setTools }) {
       <Loading state={list} />
       {d && (
         <>
-          {!d.has_plan && <Alert kind="info">Esta semana ainda não tem plano. A lista mostra só os produtos abaixo do mínimo e os pedidos.</Alert>}
+          {!d.has_plan && <Alert kind="info">Ainda não há plano para estes dias. A lista mostra só os produtos que acabaram e os pedidos.</Alert>}
           {lines.length === 0 ? <p className="card">Nada para comprar.</p> : (
             <div className="table-wrap">
               <table>
@@ -104,19 +113,32 @@ function Shopping({ week, asking, setAsking, setTools }) {
                   {lines.map((l) => (
                     <tr key={l.product_id}>
                       <td data-label="Produto">
-                        <strong>{l.name}</strong>
-                        {l.request && (
-                          <div className="request-note small-text">
-                            Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}
-                            {can('orders:create') && <button className="link small-text" onClick={() => cancelRequest(l)}>tirar</button>}
-                          </div>
-                        )}
+                        <span className="name-with-menu">
+                          <strong>{l.name}</strong>
+                          {l.request && manager && (
+                            <RowMenu label={`Pedido de ${l.name}`} items={[
+                              { label: 'Mudar quantidade', onClick: () => setAsking({ product: { id: l.product_id, name: l.name, unit: l.unit }, qty: l.request.qty, note: l.request.note }) },
+                              { label: 'Tirar pedido', danger: true, onClick: () => cancelRequest(l) },
+                            ]} />
+                          )}
+                        </span>
+                        {l.request && <div className="request-note small-text">Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}</div>}
                       </td>
                       <td data-label="Em stock" className="num">{l.restock ? <Badge kind="red">{LEVEL_LABEL[l.level] || '—'}</Badge> : fmtQty(l.stock, l.unit)}</td>
-                      <td data-label="Plano precisa" className="num">{l.required ? fmtQty(l.required, l.unit) : '—'}</td>
-                      <td data-label="A comprar" className="num">{l.to_buy == null ? <span className="muted">quem compra decide</span> : <strong>{fmtQty(l.to_buy, l.unit)}</strong>}</td>
+                      <td data-label="Plano precisa" className="num">{l.required ? <>{fmtQty(l.required, l.unit)} <InfoTip text={whyText({ ...l, source: 'plano' })} /></> : '—'}</td>
+                      <td data-label="A comprar" className="num">
+                        {l.to_buy != null ? <strong>{fmtQty(l.to_buy, l.unit)}</strong>
+                          : manager ? (
+                            <span className="buy-cell">
+                              <input className="qty" inputMode="decimal" placeholder="quanto?" value={levelQty[l.product_id] ?? ''} aria-label={`Quanto comprar de ${l.name}`}
+                                onChange={(e) => setLevelQty({ ...levelQty, [l.product_id]: e.target.value })} />
+                              <span className="buy-unit">{l.unit}</span>
+                              <button className="btn small" onClick={() => setLevel(l)}>OK</button>
+                            </span>
+                          ) : <span className="muted">perguntar ao gerente</span>}
+                      </td>
                       <td data-label="Motivo">
-                        {l.request ? <Badge kind="blue">Pedido do gerente</Badge> : l.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={(REASONS[l.reason] || REASONS.stock_baixo)[0]}>{(REASONS[l.reason] || REASONS.stock_baixo)[1]}</Badge>}
+                        {l.request ? <Badge kind="blue">Pedido do gerente</Badge> : l.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={(REASONS[l.reason] || REASONS.plano)[0]}>{(REASONS[l.reason] || REASONS.plano)[1]}</Badge>}
                       </td>
                     </tr>
                   ))}
@@ -127,19 +149,20 @@ function Shopping({ week, asking, setAsking, setTools }) {
           <p className="muted small-text">Estas compras aparecem na <Link to="/compras" className="go-inline">Checklist de compras ›</Link></p>
         </>
       )}
-      {asking && <RequestForm onClose={() => setAsking(false)} onDone={(t) => { setAsking(false); setKind('success'); setMsg(t); list.reload(); }} />}
+      {asking && <RequestForm initial={asking} onClose={() => setAsking(null)} onDone={(t) => { setAsking(null); setKind('success'); setMsg(t); list.reload(); }} />}
     </>
   );
 }
 
-// Pedido do gerente: um produto do supermercado, com quantidade e nota opcionais
-function RequestForm({ onClose, onDone }) {
+// Pedido do gerente: qualquer produto do stock (um de encomenda que acabou a meio da semana vai-se buscar ao
+// supermercado), com quantidade e nota opcionais
+function RequestForm({ initial = {}, onClose, onDone }) {
   const products = useLoad(() => get('/products'));
-  const [prod, setProd] = useState(null);
-  const [qty, setQty] = useState('');
-  const [note, setNote] = useState('');
+  const [prod, setProd] = useState(initial.product || null);
+  const [qty, setQty] = useState(initial.qty == null ? '' : String(initial.qty).replace('.', ','));
+  const [note, setNote] = useState(initial.note || '');
   const [error, setError] = useState('');
-  const choices = (products.data || []).filter((p) => (p.supplier_kind || 'compra') === 'compra' && p.track_mode !== 'sem_stock');
+  const choices = products.data || [];
   async function submit(e) {
     e.preventDefault();
     if (!prod) { setError('Escolha o produto.'); return; }
@@ -151,12 +174,12 @@ function RequestForm({ onClose, onDone }) {
     } catch (err) { setError(err.message); }
   }
   return (
-    <Modal title="Pedir compra" onClose={onClose}>
+    <Modal title={initial.product ? `Pedido: ${initial.product.name}` : 'Pedir compra'} onClose={onClose}>
       <form onSubmit={submit}>
         <Alert>{error}</Alert>
         <p className="muted small-text">Aparece na lista e na checklist com a nota "Pedido pelo gerente", mesmo que haja stock. Se o produto já estiver na lista, o pedido fica no lugar dela.</p>
-        <Field label="Produto (do supermercado)">
-          <ProductSearch products={choices} value={prod?.id} label="Produto" onPick={(p) => setProd(p)} onCreate={null} />
+        <Field label="Produto" hint={prod?.supplier_kind === 'encomenda' ? 'É de encomenda: com o pedido, vai-se buscar ao supermercado.' : null}>
+          {initial.product ? <input value={prod.name} disabled /> : <ProductSearch products={choices} value={prod?.id} label="Produto" onPick={(p) => setProd(p)} onCreate={null} />}
         </Field>
         <div className="row2">
           <Field label={`Quantidade${prod ? ` (${prod.unit})` : ''} — opcional`}><input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="ex.: 2" /></Field>
