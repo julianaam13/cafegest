@@ -12,15 +12,17 @@ async function hasColumn(db, table, column) {
 const COLUMNS = [
   ['products', 'track_mode', "ALTER TABLE products ADD COLUMN track_mode ENUM('quantidade','nivel') NOT NULL DEFAULT 'quantidade'"],
   ['products', 'stock_level', "ALTER TABLE products ADD COLUMN stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok'"],
-  ['products', 'order_qty', 'ALTER TABLE products ADD COLUMN order_qty DECIMAL(10,3) NULL'],
   ['products', 'unit_cost', 'ALTER TABLE products ADD COLUMN unit_cost DECIMAL(10,4) NULL'],
   ['orders', 'unit_price', 'ALTER TABLE orders ADD COLUMN unit_price DECIMAL(10,4) NULL'],
   ['recipes', 'sale_price', 'ALTER TABLE recipes ADD COLUMN sale_price DECIMAL(10,2) NULL'],
   ['recipes', 'weekly_portions', 'ALTER TABLE recipes ADD COLUMN weekly_portions INT UNSIGNED NULL'],
   ['sales', 'qty_received', 'ALTER TABLE sales ADD COLUMN qty_received INT UNSIGNED NULL'],
   ['suppliers', 'kind', "ALTER TABLE suppliers ADD COLUMN kind ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda'"],
-  ['products', 'shelf_days', 'ALTER TABLE products ADD COLUMN shelf_days SMALLINT UNSIGNED NULL'],
-  ['products', 'last_delivery', 'ALTER TABLE products ADD COLUMN last_delivery DATE NULL'],
+  ['products', 'sale_price', 'ALTER TABLE products ADD COLUMN sale_price DECIMAL(10,2) NULL'],
+  ['products', 'pack_size', 'ALTER TABLE products ADD COLUMN pack_size DECIMAL(10,3) NULL'],
+  ['products', 'pack_name', 'ALTER TABLE products ADD COLUMN pack_name VARCHAR(20) NULL'],
+  ['products', 'daily_qty', 'ALTER TABLE products ADD COLUMN daily_qty DECIMAL(10,3) NULL'],
+  ['suppliers', 'delivery_mode', "ALTER TABLE suppliers ADD COLUMN delivery_mode ENUM('semanal','diario') NOT NULL DEFAULT 'semanal'"],
   // Versões das receitas: os ingredientes valem a partir de uma data (a 1.ª versão vale sempre)
   ['recipe_items', 'valid_from', "ALTER TABLE recipe_items ADD COLUMN valid_from DATE NOT NULL DEFAULT '2000-01-01', DROP PRIMARY KEY, ADD PRIMARY KEY (recipe_id, valid_from, product_id)"],
   // Onde aparece no plano: pratos, sopas ou "todos os dias" (acompanhamentos diários)
@@ -29,6 +31,8 @@ const COLUMNS = [
 
 // Ao criar a coluna "kind" numa BD que já existe: marca as sopas e os acompanhamentos conhecidos
 const AFTER_COLUMN = {
+  // Quem entrega todos os dias (pão, bolos...)
+  'suppliers.delivery_mode': ["UPDATE suppliers SET delivery_mode = 'diario' WHERE delivery_days LIKE 'Todos%'"],
   'recipes.kind': [
     "UPDATE recipes SET kind = 'sopa' WHERE name LIKE 'Sopa%' OR name IN ('Canja', 'Caldo-verde', 'Papas de sarrabulho')",
     "UPDATE recipes SET kind = 'diario' WHERE name IN ('Acompanhamentos do dia', 'Arroz branco', 'Batata frita', 'Salada')",
@@ -93,7 +97,53 @@ TABLES.push(
      INDEX idx_price_log_product (product_id, id),
      CONSTRAINT fk_price_log_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
    ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS product_components (
+     product_id   INT UNSIGNED NOT NULL,
+     component_id INT UNSIGNED NOT NULL,
+     qty          DECIMAL(10,3) NOT NULL,
+     PRIMARY KEY (product_id, component_id),
+     CONSTRAINT fk_component_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+     CONSTRAINT fk_component_item    FOREIGN KEY (component_id) REFERENCES products(id) ON DELETE RESTRICT
+   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS plan_consumption (
+     plan_date DATE PRIMARY KEY,
+     done_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS daily_receipts (
+     product_id   INT UNSIGNED NOT NULL,
+     receipt_date DATE NOT NULL,
+     qty          DECIMAL(10,3) NOT NULL,
+     username     VARCHAR(50) NULL,
+     created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     PRIMARY KEY (product_id, receipt_date),
+     CONSTRAINT fk_daily_receipts_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS seasonal_products (
+     id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+     season     VARCHAR(40)  NOT NULL,
+     product_id INT UNSIGNED NOT NULL,
+     UNIQUE KEY uq_seasonal_product (season, product_id),
+     CONSTRAINT fk_seasonal_products_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB`,
 );
+
+// Colunas retiradas: validades ("dura N dias", data de validade), mínimo e quantidade habitual de encomenda
+const DROPPED = [
+  ['products', 'chk_products_min', 'ALTER TABLE products DROP CHECK chk_products_min'],
+  ['products', 'min_qty', 'ALTER TABLE products DROP COLUMN min_qty'],
+  ['products', 'expiry_date', 'ALTER TABLE products DROP COLUMN expiry_date'],
+  ['products', 'shelf_days', 'ALTER TABLE products DROP COLUMN shelf_days'],
+  ['products', 'last_delivery', 'ALTER TABLE products DROP COLUMN last_delivery'],
+  ['products', 'order_qty', 'ALTER TABLE products DROP COLUMN order_qty'],
+];
+
+async function hasCheck(db, table, name) {
+  const rows = await db.query(
+    'SELECT COUNT(*) AS n FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ?',
+    [table, name],
+  );
+  return Number(rows[0]?.n) > 0;
+}
 
 export async function migrate(db, logger) {
   for (const ddl of TABLES) await db.query(ddl);
@@ -102,6 +152,14 @@ export async function migrate(db, logger) {
       await db.query(ddl);
       for (const sql of AFTER_COLUMN[`${table}.${column}`] || []) await db.query(sql);
       logger.info('migration_column_added', { table, column });
+    }
+  }
+
+  for (const [table, name, ddl] of DROPPED) {
+    const exists = name.startsWith('chk_') ? await hasCheck(db, table, name) : await hasColumn(db, table, name);
+    if (exists) {
+      await db.query(ddl);
+      logger.info('migration_dropped', { table, name });
     }
   }
 

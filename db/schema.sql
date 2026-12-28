@@ -25,7 +25,8 @@ CREATE TABLE suppliers (
   delivery_days  VARCHAR(100) NULL,   -- ex.: "Seg, Qua, Sex"
   delivery_hours VARCHAR(50)  NULL,   -- ex.: "07:00-09:00"
   notes          VARCHAR(255) NULL,
-  kind           ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda'  -- encomenda: o gerente encomenda; compra: vai-se comprar à loja (checklist)
+  kind           ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda',  -- encomenda: o gerente encomenda; compra: vai-se comprar à loja (checklist)
+  delivery_mode  ENUM('semanal','diario') NOT NULL DEFAULT 'semanal'      -- semanal: encomenda-se à sexta e chega à segunda; diario: entrega todos os dias
 ) ENGINE=InnoDB;
 
 CREATE TABLE products (
@@ -34,20 +35,18 @@ CREATE TABLE products (
   category    VARCHAR(50)  NOT NULL DEFAULT 'Geral',
   unit        VARCHAR(20)  NOT NULL,
   qty         DECIMAL(10,3) NOT NULL DEFAULT 0,
-  min_qty     DECIMAL(10,3) NOT NULL DEFAULT 0,
-  expiry_date DATE         NULL,
-  for_sale    TINYINT(1)   NOT NULL DEFAULT 0,   -- 1 = produto vendido diretamente (aparece nas vendas)
-  track_mode  ENUM('quantidade','nivel','sem_stock') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal...: há / pouco / acabou; 'sem_stock' = feito no café, só vendas
+  for_sale    TINYINT(1)   NOT NULL DEFAULT 0,   -- 1 = vendido ao balcão (aparece nas Vendas)
+  sale_price  DECIMAL(10,2) NULL,                -- preço de venda ao balcão (EUR)
+  track_mode  ENUM('quantidade','nivel','sem_stock') NOT NULL DEFAULT 'quantidade', -- 'nivel' = sal...: há / pouco / acabou; 'sem_stock' = feito no café (tosta mista...): só nas Vendas, gasta os ingredientes
   stock_level ENUM('ok','pouco','acabou') NOT NULL DEFAULT 'ok',        -- só usado quando track_mode = 'nivel'
-  order_qty   DECIMAL(10,3) NULL,                -- quantidade habitual de encomenda (opcional)
   unit_cost   DECIMAL(10,4) NULL,                -- custo médio por unidade (EUR), atualizado ao receber encomendas com preço
-  shelf_days  SMALLINT UNSIGNED NULL,            -- "dura N dias" (bolos, pão...); vazio = sem prazo
-  last_delivery DATE NULL,                       -- data da última entrada em stock
+  pack_size   DECIMAL(10,3) NULL,                -- embalagem do fornecedor (ex.: 24 garrafas numa grade); o stock conta unidades
+  pack_name   VARCHAR(20)  NULL,                 -- nome da embalagem (grade, pack, caixa)
+  daily_qty   DECIMAL(10,3) NULL,                -- entrega diária combinada (pão, bolos...): aparece todos os dias em "A chegar"
   supplier_id INT UNSIGNED NULL,
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_products_qty CHECK (qty >= 0),
-  CONSTRAINT chk_products_min CHECK (min_qty >= 0),
   CONSTRAINT fk_products_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
@@ -125,14 +124,14 @@ CREATE TABLE orders (
   CONSTRAINT fk_orders_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
--- Vendas diárias: quantidades vendidas e sobras por produto
+-- Vendas diárias ao balcão: vendidos e dispensados (deitados fora) por produto. Ambos saem do stock.
 CREATE TABLE sales (
   id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   product_id  INT UNSIGNED NOT NULL,
   sale_date   DATE NOT NULL,
   qty_sold    INT UNSIGNED NOT NULL,
-  qty_leftover INT UNSIGNED NOT NULL DEFAULT 0,
-  qty_received INT UNSIGNED NULL,            -- recebido nesse dia (opcional; só nos dias de entrega)
+  qty_leftover INT UNSIGNED NOT NULL DEFAULT 0, -- dispensados
+  qty_received INT UNSIGNED NULL,            -- histórico antigo (o recebido passou a vir das entradas no stock)
   UNIQUE KEY uq_sales_product_day (product_id, sale_date),
   INDEX idx_sales_date (sale_date),
   CONSTRAINT fk_sales_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
@@ -189,6 +188,44 @@ CREATE TABLE price_log (
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_price_log_product (product_id, id),
   CONSTRAINT fk_price_log_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Ingredientes dos artigos feitos no café (tosta mista: 2 fatias de pão de forma, fiambre...).
+-- Cada venda tira estas quantidades do stock.
+CREATE TABLE product_components (
+  product_id   INT UNSIGNED NOT NULL,
+  component_id INT UNSIGNED NOT NULL,
+  qty          DECIMAL(10,3) NOT NULL,
+  PRIMARY KEY (product_id, component_id),
+  CONSTRAINT chk_component_qty CHECK (qty > 0),
+  CONSTRAINT fk_component_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+  CONSTRAINT fk_component_item    FOREIGN KEY (component_id) REFERENCES products(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- Dias do plano cujo consumo já saiu do stock (às 9h de cada dia sai o que o plano desse dia usa)
+CREATE TABLE plan_consumption (
+  plan_date DATE PRIMARY KEY,
+  done_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- Entregas diárias confirmadas (pão, bolos...): uma por produto e por dia
+CREATE TABLE daily_receipts (
+  product_id   INT UNSIGNED NOT NULL,
+  receipt_date DATE NOT NULL,
+  qty          DECIMAL(10,3) NOT NULL,
+  username     VARCHAR(50) NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (product_id, receipt_date),
+  CONSTRAINT fk_daily_receipts_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Produtos de cada época festiva (aparecem mesmo sem histórico; o produto existe também no stock)
+CREATE TABLE seasonal_products (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  season     VARCHAR(40)  NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  UNIQUE KEY uq_seasonal_product (season, product_id),
+  CONSTRAINT fk_seasonal_products_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- Histórico de épocas festivas (Natal, Páscoa, ...)

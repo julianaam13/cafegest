@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { todayStr } from './lib/http.js';
 import { mondayOf } from './lib/logic.js';
-import { DAILY, EVERY_DAY, PLAN, PRODUCTS, RECIPES, SUPPLIERS, kindOf } from './demoData.js';
+import { DAILY, EVERY_DAY, PLAN, PRODUCTS, RECIPES, SEASONAL, SUPPLIERS, kindOf, needForDays } from './demoData.js';
 
 // Utilizadores e dados de demonstração. É idempotente: só insere o que ainda não existe.
 
@@ -17,31 +17,14 @@ function mulberry32(seed) {
 }
 
 const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-
-// Ano Novo (2024 e 2025)
-const NEW_YEAR = [
-  ['Ano Novo', 2024, 'Bolo-rei', 6, 5, 1], ['Ano Novo', 2025, 'Bolo-rei', 6, 6, 0],
-  ['Ano Novo', 2024, 'Sonhos', 50, 42, 8], ['Ano Novo', 2025, 'Sonhos', 55, 50, 5],
-  ['Ano Novo', 2024, 'Filhós', 40, 31, 9], ['Ano Novo', 2025, 'Filhós', 40, 38, 2],
-];
+const dowOf = (ymd) => ((new Date(`${ymd}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // 1 = segunda ... 7 = domingo
 
 export async function seedAll(db, config, logger) {
   await seedUsers(db, config, logger);
   if (config.seedDemo) {
     const [{ n }] = await db.query('SELECT COUNT(*) AS n FROM products');
-    if (Number(n) === 0) {
-      await seedDemoData(db, config, logger);
-    } else {
-      logger.info('seed_skipped', { reason: 'já existem produtos' });
-      // bases já existentes: acrescenta o histórico de Ano Novo se ainda não houver
-      const [{ n: ny }] = await db.query("SELECT COUNT(*) AS n FROM seasonal_records WHERE season = 'Ano Novo'");
-      if (Number(ny) === 0) {
-        for (const row of NEW_YEAR) {
-          await db.query('INSERT INTO seasonal_records (season, year, product_name, bought, sold, leftover) VALUES (?, ?, ?, ?, ?, ?)', row);
-        }
-        logger.info('seed_new_year_added', {});
-      }
-    }
+    if (Number(n) === 0) await seedDemoData(db, config, logger);
+    else logger.info('seed_skipped', { reason: 'já existem produtos' });
   }
 }
 
@@ -79,35 +62,50 @@ async function seedUsers(db, config, logger) {
 
 async function seedDemoData(db, config, logger) {
   const today = todayStr(config.timezone);
+  const week = mondayOf(today);
+  const todayDow = dowOf(today);
+  // Dias do plano que ainda faltam esta semana (incluindo hoje); ao domingo, a semana seguinte
+  const rest = todayDow === 7 ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6].filter((d) => d >= todayDow);
+  const restNeed = needForDays(rest);
+  const thisWeekNeed = needForDays(todayDow === 7 ? [] : rest);
 
   await db.tx(async (q) => {
     // Fornecedores (fictícios): Supermercado é "compra" (vai-se à loja); os outros são "encomenda"
     const sup = {};
-    for (const [name, phone, email, days, hours, kind] of SUPPLIERS) {
-      const r = await q('INSERT INTO suppliers (name, phone, email, delivery_days, delivery_hours, kind) VALUES (?, ?, ?, ?, ?, ?)', [name, phone, email, days, hours, kind]);
+    for (const [name, phone, email, days, hours, kind, mode] of SUPPLIERS) {
+      const r = await q('INSERT INTO suppliers (name, phone, email, delivery_days, delivery_hours, kind, delivery_mode) VALUES (?, ?, ?, ?, ?, ?, ?)', [name, phone, email, days, hours, kind, mode]);
       sup[name] = r.insertId;
     }
 
     const pid = {};
-    for (const [name, cat, unit, qty, min, supplier, cost, x = {}] of PRODUCTS) {
+    for (const [name, cat, unit, stock, supplier, cost, x = {}] of PRODUCTS) {
       const level = !!x.level;
       const track = x.made ? 'sem_stock' : level ? 'nivel' : 'quantidade';
-      const lastDelivery = x.ago === undefined ? null : addDays(today, -x.ago);
+      // stock { plan: f }: f vezes o que o plano ainda precisa até ao fim da semana
+      let qty = typeof stock === 'object' ? ((stock.thisWeek ? thisWeekNeed : restNeed).get(name) || 0) * stock.plan : stock;
+      qty = unit === 'un' ? Math.round(qty) : Math.round(qty * 10) / 10;
+      if (level || x.made) qty = 0;
       const r = await q(
-        `INSERT INTO products (name, category, unit, qty, min_qty, supplier_id, for_sale, track_mode, unit_cost, order_qty, shelf_days, last_delivery)
+        `INSERT INTO products (name, category, unit, qty, supplier_id, for_sale, sale_price, track_mode, unit_cost, pack_size, pack_name, daily_qty)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [name, cat, unit, level ? 0 : qty, level ? 0 : min, supplier ? sup[supplier] : null, x.sale ? 1 : 0, track, cost, null, x.shelf ?? null, lastDelivery],
+        [name, cat, unit, qty, supplier ? sup[supplier] : null, x.sale ? 1 : 0, x.sale?.price ?? null, track, cost,
+          x.pack?.[0] ?? null, x.pack?.[1] ?? null, x.daily ?? null],
       );
       pid[name] = r.insertId;
       if (typeof x.level === 'string') await q('UPDATE products SET stock_level = ? WHERE id = ?', [x.level, r.insertId]);
-      if (level || x.made) continue;
-      await q(
-        "INSERT INTO stock_movements (product_id, type, qty, qty_after, note, username) VALUES (?, 'entrada', ?, ?, 'Stock inicial (demonstração)', 'sistema')",
-        [r.insertId, qty, qty],
-      );
+      if (qty > 0) {
+        await q("INSERT INTO stock_movements (product_id, type, qty, qty_after, note, username) VALUES (?, 'entrada', ?, ?, 'Stock inicial (demonstração)', 'sistema')",
+          [r.insertId, qty, qty]);
+      }
+    }
+    // Ingredientes dos artigos feitos no café (tosta mista...)
+    for (const [name, , , , , , x = {}] of PRODUCTS) {
+      for (const [comp, qty] of x.made || []) {
+        await q('INSERT INTO product_components (product_id, component_id, qty) VALUES (?, ?, ?)', [pid[name], pid[comp], qty]);
+      }
     }
 
-    // Receitas (quantidades por dose). As de terça a sábado são estimativas: ficam marcadas "rever".
+    // Receitas (quantidades por dose; nos acompanhamentos, por dia). As de terça a sábado são estimativas.
     const rid = {};
     for (const [name, price, weekly, review, items] of RECIPES) {
       const r = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions, kind) VALUES (?, ?, ?, ?, ?)',
@@ -118,10 +116,8 @@ async function seedDemoData(db, config, logger) {
       }
     }
 
-    // Plano da semana atual (segunda a sábado) + acompanhamentos diários
-    // Plano desta semana e das 8 anteriores (o mesmo): serve para o histórico de doses, as sugestões e o "copiar semana"
-    const week = mondayOf(today);
-    for (let w = 8; w >= 0; w--) {
+    // Plano desta semana, da seguinte e das 8 anteriores (o mesmo): histórico de doses, sugestões e "copiar semana"
+    for (let w = 8; w >= -1; w--) {
       const plan = await q('INSERT INTO meal_plans (week_start) VALUES (?)', [addDays(week, -7 * w)]);
       for (const [day, list] of Object.entries(PLAN)) {
         for (const [rec, portions] of [...list, ...EVERY_DAY, ...DAILY.map((d) => [d, 1])]) {
@@ -129,67 +125,56 @@ async function seedDemoData(db, config, logger) {
         }
       }
     }
+    // O stock da demonstração já é o de depois dos dias que passaram: esses dias não voltam a sair do stock
+    for (let d = addDays(week, -63); d < today; d = addDays(d, 1)) {
+      await q('INSERT INTO plan_consumption (plan_date) VALUES (?)', [d]);
+    }
 
-    // Vendas ao balcão dos últimos 60 dias (reproduzíveis), com o recebido de cada dia:
-    // disponível = sobras de ontem + recebido; vendido = min(disponível, procura); sobras = o resto.
-    // Os feitos no café (tosta mista...) não têm stock: só o vendido.
+    // Vendas ao balcão dos últimos 60 dias (reproduzíveis). O histórico não mexe no stock.
+    // Entregas diárias: recebe-se a quantidade combinada e às vezes dispensa-se alguma coisa.
     const rand = mulberry32(2026);
     const weekdayFactor = [0.9, 0.9, 0.95, 1.0, 1.1, 1.4, 1.3]; // seg..dom
-    const forSale = PRODUCTS.filter((p) => p[7]?.sale);
-    const carry = new Map();
+    const forSale = PRODUCTS.filter((p) => p[6]?.sale);
     for (let d = 60; d >= 1; d--) {
       const date = addDays(today, -d);
-      const dow = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-      for (const [name, , , , , , , x] of forSale) {
+      const dow = dowOf(date) - 1;
+      for (const [name, , , , , , x] of forSale) {
         const per = x.sale.perDay;
         const demand = Math.max(0, Math.round(per * weekdayFactor[dow] * (0.6 + rand() * 0.8)));
-        if (x.made) {
+        if (x.daily) {
+          const sold = Math.min(x.daily, demand);
+          const dispensed = Math.min(x.daily - sold, rand() < 0.3 ? Math.round(rand() * x.daily * 0.15) : 0);
+          await q('INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, ?, ?)', [pid[name], date, sold, dispensed, x.daily]);
+        } else {
           await q('INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, 0, NULL)', [pid[name], date, demand]);
-          continue;
         }
-        const perishable = (x.shelf ?? 99) <= 2;
-        const prev = carry.get(name) || 0;
-        // frescos: chegam todos os dias e as sobras de ontem já não contam; o resto: repõe-se quando baixa
-        const left = perishable ? 0 : prev;
-        const target = Math.round(per * (perishable ? (0.9 + rand() * 0.4) : 3));
-        const received = perishable ? target : (left < per ? target - left : 0);
-        const available = left + received;
-        const sold = Math.min(available, demand);
-        carry.set(name, available - sold);
-        await q('INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, ?, ?)',
-          [pid[name], date, sold, perishable ? available - sold : available - sold, received || null]);
       }
     }
 
     // Pratos vendidos nos últimos 60 dias: cada prato nos dias em que está no plano, perto das doses planeadas
     // (às vezes esgota, às vezes sobra). Os acompanhamentos de todos os dias não se vendem à parte.
     const dishRand = mulberry32(77);
-    // cada prato tem a sua procura (uns esgotam quase sempre, outros sobram)
     const demandOf = new Map();
     const planByDay = Object.fromEntries(Object.entries(PLAN).map(([d, l]) => [Number(d), [...l, ...EVERY_DAY]]));
     for (let d = 60; d >= 1; d--) {
       const date = addDays(today, -d);
-      const dow = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = segunda
-      if (dow >= 6) continue; // domingo fechado
-      for (const [name, planned] of planByDay[dow + 1] || []) {
+      const dow = dowOf(date);
+      if (dow === 7) continue; // domingo fechado
+      for (const [name, planned] of planByDay[dow] || []) {
         if (!demandOf.has(name)) demandOf.set(name, 0.6 + dishRand() * 0.7);
         const sold = Math.min(planned, Math.round(planned * demandOf.get(name) * (0.85 + dishRand() * 0.3)));
         if (sold > 0) await q('INSERT INTO dish_sales (recipe_id, sale_date, qty_sold) VALUES (?, ?, ?)', [rid[name], date, sold]);
       }
     }
 
-    // Histórico sazonal (os valores de 2025 seguem o exemplo do documento do projeto)
-    const seasonal = [
-      ['Natal', 2023, 'Bolo-rei', 12, 10, 2], ['Natal', 2024, 'Bolo-rei', 11, 9, 2], ['Natal', 2025, 'Bolo-rei', 10, 8, 2],
-      ['Natal', 2023, 'Bolo-rainha', 12, 12, 0], ['Natal', 2024, 'Bolo-rainha', 14, 13, 1], ['Natal', 2025, 'Bolo-rainha', 15, 15, 0],
-      ['Natal', 2023, 'Pão de ló', 10, 7, 3], ['Natal', 2024, 'Pão de ló', 12, 10, 2], ['Natal', 2025, 'Pão de ló', 12, 9, 3],
-      ['Natal', 2023, 'Sonhos', 80, 70, 10], ['Natal', 2024, 'Sonhos', 90, 80, 10], ['Natal', 2025, 'Sonhos', 100, 85, 15],
-      ['Páscoa', 2024, 'Folar', 30, 26, 4], ['Páscoa', 2025, 'Folar', 28, 28, 0],
-      ['Páscoa', 2024, 'Pão de ló', 8, 6, 2], ['Páscoa', 2025, 'Pão de ló', 8, 7, 1],
-      ...NEW_YEAR,
-    ];
-    for (const row of seasonal) {
-      await q('INSERT INTO seasonal_records (season, year, product_name, bought, sold, leftover) VALUES (?, ?, ?, ?, ?, ?)', row);
+    // Épocas festivas: produtos de cada época (também no stock) e histórico dos anos anteriores
+    for (const season of [...new Set(SEASONAL.map((x) => x[0]))]) {
+      for (const name of [...new Set(SEASONAL.filter((x) => x[0] === season).map((x) => x[2]))]) {
+        await q('INSERT INTO seasonal_products (season, product_id) VALUES (?, ?)', [season, pid[name]]);
+      }
+    }
+    for (const [season, year, name, bought, sold] of SEASONAL) {
+      await q('INSERT INTO seasonal_records (season, year, product_name, bought, sold, leftover) VALUES (?, ?, ?, ?, ?, ?)', [season, year, name, bought, sold, bought - sold]);
     }
 
     // Histórico de preços do Fiambre: serve para ver o aviso de preço fora do normal (ex.: receber a 30 €/kg)
@@ -198,11 +183,27 @@ async function seedDemoData(db, config, logger) {
         [pid['Fiambre (bloco)'], `demo-${price}`, price]);
     }
 
-    // Uma encomenda pendente de exemplo
+    // Exemplos: uma encomenda criada à mão (por encomendar), uma já feita ao fornecedor (a chegar)
+    // e um pedido do gerente para a lista de compras
     await q(
-      "INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES ('Fiambre (bloco)', ?, 3, 'kg', ?, 'pendente', 'Stock abaixo do mínimo', 'gerente')",
+      "INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES ('Fiambre (bloco)', ?, 3, 'kg', ?, 'pendente', 'Para as tostas', 'gerente')",
       [pid['Fiambre (bloco)'], sup.Talho],
     );
+    await q(
+      "INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES ('Café em grão', ?, 5, 'kg', ?, 'encomendado', NULL, 'gerente')",
+      [pid['Café em grão'], sup['Delta Cafés']],
+    );
+    await q("INSERT INTO shopping_requests (product_id, qty, note, created_by) VALUES (?, 12, 'Para os galões', 'gerente')", [pid.Leite]);
+    // Ao fim de semana a encomenda do talho já foi feita (sexta) e chega na segunda
+    if (todayDow >= 6) {
+      const next = needForDays([1, 2, 3, 4, 5, 6]);
+      for (const [name, , unit, stock, supplier] of PRODUCTS) {
+        if (supplier !== 'Talho' || typeof stock !== 'object' || !next.get(name)) continue;
+        const qty = Math.ceil(next.get(name) * 10) / 10;
+        await q("INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, status, note, created_by_name) VALUES (?, ?, ?, ?, ?, 'encomendado', 'Encomenda de sexta', 'gerente')",
+          [name, pid[name], qty, unit, sup.Talho]);
+      }
+    }
   });
   logger.info('seed_demo_done', {});
 }
