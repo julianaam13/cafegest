@@ -4,7 +4,7 @@ import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { mondayOf } from '../lib/logic.js';
-import { buildShopping, toOrderGroups } from '../lib/shopping.js';
+import { buildOrderSuggestions, buildShopping } from '../lib/shopping.js';
 import { addDays, entryDate, groupVersions, versionAt } from '../lib/recipeVersions.js';
 import { WEEKS_BACK, suggestDoses } from '../lib/doseSuggestions.js';
 import { can } from '../permissions.js';
@@ -198,11 +198,12 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
     res.status(201).json({ ok: true, ...result });
   }));
 
-  // Compara o necessário para o plano com o stock e devolve o que falta comprar.
+  // Lista de compras: o que o plano ainda gasta de hoje até ao fim da semana, menos o stock (ver lib/shopping.js).
+  // O gerente recebe também as sugestões de encomenda (até ao fim da semana seguinte).
   r.get('/shopping-list', requirePerm('shopping:read'), ah(async (req, res) => {
-    const week = weekParam(req.query.week);
     const q = (sql, p) => db.query(sql, p);
-    const { entries, items, covered, restock, products } = await buildShopping(q, week);
+    const t = todayStr(config.timezone);
+    const { start, end, has_plan, items, covered, restock, products } = await buildShopping(q, t);
     // Último preço pago (ou custo médio) de cada produto: a checklist usa-o para avisar de preços fora do normal,
     // mesmo sem rede. Só para quem pode ver custos.
     if (can(req.user.role, 'costs:read')) {
@@ -216,7 +217,8 @@ export default function planRoutes({ db, config, audit, requirePerm }) {
         for (const it of list) it.last_price = lastBy.get(it.product_id) ?? costBy.get(it.product_id) ?? null;
       }
     }
-    res.json({ week_start: week, has_plan: entries.length > 0, items, covered, restock, to_order: toOrderGroups(items, restock) });
+    const to_order = can(req.user.role, 'orders:read') ? (await buildOrderSuggestions(q, t)).groups : [];
+    res.json({ start, end, has_plan, items, covered, restock, to_order });
   }));
 
   return r;

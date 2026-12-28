@@ -12,7 +12,13 @@ const handler = (sql, params) => {
     return [{ kind: sid ? SUPPLIERS[sid] : null }];
   }
   if (/SELECT kind FROM suppliers WHERE id = \?/.test(sql)) return SUPPLIERS[params[0]] ? [{ kind: SUPPLIERS[params[0]] }] : [];
-  if (/FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE/.test(sql) && /min_qty/.test(sql)) return [];
+  // loadProducts: um de compra e um de encomenda, ambos "acabou"
+  if (/s\.delivery_mode, p\.track_mode/.test(sql) && /WHERE p\.track_mode <> 'sem_stock'/.test(sql)) {
+    return [
+      { id: 1, name: 'Sal', unit: 'kg', qty: 0, track_mode: 'nivel', stock_level: 'acabou', supplier_kind: 'compra' },
+      { id: 2, name: 'Pimenta (talho)', unit: 'kg', qty: 0, track_mode: 'nivel', stock_level: 'acabou', supplier_kind: 'encomenda' },
+    ];
+  }
   if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return [{ qty: 10 }];
   if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
   return [];
@@ -22,7 +28,7 @@ before(async () => { app = await startApp({ handler }); });
 after(async () => { await app.close(); });
 const stock = () => tokenFor(2);
 const ger = () => tokenFor(1);
-const body = (supplier_id) => ({ name: 'Produto', unit: 'kg', min_qty: 1, supplier_id, track_mode: 'quantidade' });
+const body = (supplier_id) => ({ name: 'Produto', unit: 'kg', supplier_id, track_mode: 'quantidade' });
 
 test('stock: sem acesso a encomendas, fornecedores (escrita), vendas, estatísticas e épocas', async () => {
   const t = stock();
@@ -61,9 +67,10 @@ test('stock: regista entradas, saídas e perdas em todos os produtos (também os
 });
 
 test('stock: alertas só dos produtos de compra e sem encomendas', async () => {
-  await app.call('GET', '/alerts', { token: stock() });
-  const low = app.db.calls.filter((c) => /WHERE .*min_qty/.test(c.sql) || /AND \(s\.kind IS NULL OR s\.kind = 'compra'\)/.test(c.sql));
-  assert.ok(low.some((c) => c.sql.includes("s.kind = 'compra'")));
   const r = await app.call('GET', '/alerts', { token: stock() });
+  assert.deepEqual(r.data.low.map((p) => p.name), ['Sal']);
   assert.deepEqual(r.data.to_order, []);
+  assert.deepEqual(r.data.arriving, []);
+  const g = await app.call('GET', '/alerts', { token: ger() });
+  assert.deepEqual(g.data.low.map((p) => p.name), ['Pimenta (talho)', 'Sal']);
 });

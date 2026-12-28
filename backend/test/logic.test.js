@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyMovement, isLowStock, expiryStatus, mondayOf, daysBetween,
-  computeShoppingList, summarizeProductStats, suggestSeasonalOrder,
+  applyMovement, mondayOf, sundayOf, daysBetween, roundUp,
+  computeChecklist, computeLevelRestock, computeOrderSuggestions, computeUrgentLow, groupBySupplier,
+  summarizeProductStats, suggestSeasonalOrder,
 } from '../src/lib/logic.js';
 
 test('applyMovement: entrada soma, saída e perda subtraem, ajuste define', () => {
@@ -26,75 +27,80 @@ test('applyMovement: tipo inválido', () => {
   assert.throws(() => applyMovement(1, 'roubo', 1), /Tipo de movimento inválido/);
 });
 
-test('isLowStock: só quando está abaixo do mínimo', () => {
-  assert.equal(isLowStock({ qty: 3, min_qty: 4 }), true);
-  assert.equal(isLowStock({ qty: 4, min_qty: 4 }), false);
-});
-
-test('expiryStatus: expirado, a expirar, ok e sem validade', () => {
-  assert.deepEqual(expiryStatus('2026-12-01', '2026-12-02'), { status: 'expirado', days: -1 });
-  assert.deepEqual(expiryStatus('2026-12-02', '2026-12-02'), { status: 'a_expirar', days: 0 });
-  assert.deepEqual(expiryStatus('2026-12-09', '2026-12-02'), { status: 'a_expirar', days: 7 });
-  assert.deepEqual(expiryStatus('2026-12-10', '2026-12-02'), { status: 'ok', days: 8 });
-  assert.equal(expiryStatus(null, '2026-12-02'), null);
-});
-
 test('datas: mondayOf e daysBetween', () => {
   assert.equal(mondayOf('2026-12-02'), '2026-11-30'); // quarta -> segunda
   assert.equal(mondayOf('2026-11-30'), '2026-11-30'); // já é segunda
   assert.equal(mondayOf('2026-12-06'), '2026-11-30'); // domingo -> segunda anterior
   assert.equal(daysBetween('2026-02-28', '2026-03-01'), 1);
+  assert.equal(sundayOf('2026-12-02'), '2026-12-06');
+  assert.equal(sundayOf('2026-12-06'), '2026-12-06');
 });
 
-// --- Lista de compras ---
-const products = [
-  { id: 1, name: 'Arroz', unit: 'kg', qty: 6, min_qty: 4, supplier_id: 1, supplier_name: 'Armazém' },
-  { id: 2, name: 'Frango', unit: 'kg', qty: 6, min_qty: 3, supplier_id: 1, supplier_name: 'Armazém' },
-  { id: 3, name: 'Sal', unit: 'kg', qty: 3, min_qty: 1, supplier_id: null, supplier_name: null },
-  { id: 4, name: 'Massa', unit: 'kg', qty: 3, min_qty: 4, supplier_id: null, supplier_name: null },
-];
-const recipeItems = [
-  { recipe_id: 10, product_id: 1, qty: 0.1 },
-  { recipe_id: 10, product_id: 2, qty: 0.25 },
-  { recipe_id: 10, product_id: 3, qty: 0.002 },
-];
+// --- Lista de compras, encomendas e stock baixo ---
+const P = (o) => ({ track_mode: 'quantidade', stock_level: 'ok', supplier_id: null, supplier_name: null, supplier_kind: 'compra', delivery_mode: 'semanal', for_sale: 0, ...o });
+const need = (obj) => new Map(Object.entries(obj).map(([id, qty]) => [Number(id), { qty, days: [{ date: '2026-12-07', qty, recipes: ['Cozido'] }] }]));
 
-test('lista de compras: soma o necessário de várias refeições e compara com o stock', () => {
-  const entries = [{ recipe_id: 10, portions: 30 }, { recipe_id: 10, portions: 30 }]; // 60 doses
-  const list = computeShoppingList({ entries, recipeItems, products });
-  const frango = list.find((i) => i.name === 'Frango');
-  assert.equal(frango.required, 15); // 0.25 * 60
-  assert.equal(frango.missing_for_plan, 9); // 15 - 6
-  assert.equal(frango.to_buy, 12); // 15 + 3(mínimo) - 6
-  assert.equal(frango.reason, 'falta_plano');
-  const arroz = list.find((i) => i.name === 'Arroz');
-  assert.equal(arroz.required, 6);
-  assert.equal(arroz.to_buy, 4); // 6 + 4 - 6
+test('arredondar: unidades inteiras, kg à décima, embalagens inteiras', () => {
+  assert.equal(roundUp(2.01, 'un'), 3);
+  assert.equal(roundUp(2.01, 'kg'), 2.1);
+  assert.equal(roundUp(25, 'un', 24), 48);
+  assert.equal(roundUp(24, 'un', 24), 24);
+  assert.equal(roundUp(0, 'kg'), 0);
 });
 
-test('lista de compras: sem plano só repõe o que está abaixo do mínimo', () => {
-  const list = computeShoppingList({ entries: [], recipeItems, products });
-  assert.deepEqual(list.map((i) => i.name), ['Massa']);
-  assert.equal(list[0].to_buy, 1); // 4 - 3
-  assert.equal(list[0].reason, 'stock_baixo');
+test('lista de compras: o que o plano ainda gasta - stock - já encomendado (sem mínimo)', () => {
+  const products = [
+    P({ id: 1, name: 'Batata', unit: 'kg', qty: 4 }),
+    P({ id: 2, name: 'Arroz', unit: 'kg', qty: 10 }),
+    P({ id: 3, name: 'Carne de vaca', unit: 'kg', qty: 0, supplier_kind: 'encomenda', supplier_name: 'Talho', supplier_id: 2 }),
+    P({ id: 4, name: 'Cebola', unit: 'kg', qty: 1 }),
+  ];
+  const r = computeChecklist({ products, need: need({ 1: 9.5, 2: 6, 3: 5, 4: 3 }), incoming: { 4: 2 } });
+  assert.deepEqual(r.items.map((i) => [i.name, i.to_buy]), [['Batata', 5.5]], 'arroz chega; a carne é de encomenda; a cebola já está encomendada');
+  assert.deepEqual(r.items[0].days.map((d) => d.recipes[0]), ['Cozido'], 'leva os dias e os pratos (para o ⓘ)');
+  assert.deepEqual(r.covered.map((c) => c.name), ['Cebola']);
 });
 
-test('lista de compras: não inclui produtos com stock suficiente e agrupa por fornecedor', () => {
-  const entries = [{ recipe_id: 10, portions: 2 }];
-  const list = computeShoppingList({ entries, recipeItems, products });
-  assert.ok(!list.some((i) => i.name === 'Sal'));
-  assert.ok(!list.some((i) => i.name === 'Arroz'));
-  // com fornecedor primeiro, sem fornecedor no fim
-  assert.equal(list[list.length - 1].supplier_name, null);
+test('produtos por nível aparecem quando pouco/acabou, sem quantidade (pergunta-se ao gerente)', () => {
+  const products = [
+    P({ id: 1, name: 'Sal', unit: 'kg', track_mode: 'nivel', stock_level: 'acabou' }),
+    P({ id: 2, name: 'Açúcar', unit: 'kg', track_mode: 'nivel', stock_level: 'ok' }),
+    P({ id: 3, name: 'Fermento', unit: 'un', track_mode: 'nivel', stock_level: 'pouco' }),
+  ];
+  const rs = computeLevelRestock({ products });
+  assert.deepEqual(rs.map((x) => [x.name, x.to_buy]), [['Fermento', null], ['Sal', null]]);
+  assert.equal(computeLevelRestock({ products, incoming: { 1: 1 } }).length, 1, 'já encomendado não volta a aparecer');
 });
 
-test('lista de compras: aviso quando o plano deixa o stock abaixo do mínimo', () => {
-  // Arroz: stock 6, mínimo 4; plano gasta 3 -> sobram 3 (< 4)
-  const entries = [{ recipe_id: 10, portions: 30 }];
-  const list = computeShoppingList({ entries, recipeItems, products });
-  const arroz = list.find((i) => i.name === 'Arroz');
-  assert.equal(arroz.reason, 'abaixo_minimo_apos_plano');
-  assert.equal(arroz.to_buy, 1); // 3 + 4 - 6
+test('sugestões de encomenda: plano até ao fim da semana seguinte; balcão pelas vendas, em embalagens inteiras', () => {
+  const enc = { supplier_kind: 'encomenda' };
+  const products = [
+    P({ id: 1, name: 'Carne de vaca', unit: 'kg', qty: 2, supplier_id: 2, supplier_name: 'Talho', ...enc }),
+    P({ id: 2, name: 'Super Bock 33 cl', unit: 'un', qty: 100, for_sale: 1, pack_size: 24, pack_name: 'grade', supplier_id: 3, supplier_name: 'Super Bock', ...enc }),
+    P({ id: 3, name: 'Pastel de nata', unit: 'un', qty: 0, for_sale: 1, supplier_id: 4, supplier_name: 'Pastelaria', delivery_mode: 'diario', ...enc }),
+    P({ id: 4, name: 'Batata', unit: 'kg', qty: 0 }),
+    P({ id: 5, name: 'Café em grão', unit: 'kg', qty: 10, for_sale: 0, supplier_id: 5, supplier_name: 'Delta', ...enc }),
+  ];
+  const lines = computeOrderSuggestions({ products, need: need({ 1: 12.3, 4: 5 }), incoming: { 1: 1 }, avgPerDay: new Map([[2, 68], [3, 60]]), rangeDays: 10 });
+  assert.deepEqual(lines.map((l) => [l.name, l.qty, l.source]), [['Super Bock 33 cl', 600, 'vendas'], ['Carne de vaca', 9.3, 'plano']]);
+  assert.equal(lines[0].per_week, 476);
+  assert.equal(groupBySupplier(lines).length, 2);
+});
+
+test('stock baixo: plano de hoje e amanhã, menos de 2 dias de vendas, por nível; entregas diárias não contam', () => {
+  const products = [
+    P({ id: 1, name: 'Amêijoas', unit: 'kg', qty: 1 }),
+    P({ id: 2, name: 'Arroz', unit: 'kg', qty: 9 }),
+    P({ id: 3, name: 'Coca-Cola', unit: 'un', qty: 30, for_sale: 1, supplier_kind: 'encomenda' }),
+    P({ id: 4, name: 'Pastel de nata', unit: 'un', qty: 0, for_sale: 1, supplier_kind: 'encomenda', delivery_mode: 'diario' }),
+    P({ id: 5, name: 'Sal', unit: 'kg', track_mode: 'nivel', stock_level: 'pouco' }),
+  ];
+  const need2d = new Map([[1, { qty: 3, today: true }], [2, { qty: 4, today: false }]]);
+  const low = computeUrgentLow({ products, need2d, avgPerDay: new Map([[3, 20], [4, 60]]) });
+  assert.deepEqual(low.map((p) => [p.name, p.reason]), [['Amêijoas', 'plano'], ['Coca-Cola', 'vendas'], ['Sal', 'nivel']]);
+  assert.equal(low[0].missing, 2);
+  assert.equal(low[0].when, 'hoje e amanhã');
+  assert.equal(low[1].days_left, 1.5);
 });
 
 // --- Estatísticas ---
@@ -148,44 +154,3 @@ test('sazonal: não sobe por erro de arredondamento (100 * 1.05 = 105)', () => {
   assert.equal(suggestSeasonalOrder([{ year: 2025, bought: 120, sold: 100, leftover: 20 }], 2026).suggested, 105);
 });
 
-// ---------- Lista de compras: encomendas em curso, hábito de encomenda, nível ----------
-import { computeShoppingPlan, computeLevelRestock } from '../src/lib/logic.js';
-
-const P = (o) => ({ track_mode: 'quantidade', stock_level: 'ok', order_qty: null, supplier_id: null, supplier_name: null, min_qty: 0, ...o });
-
-test('lista de compras: encomenda que cobre tudo faz o produto sair da lista', () => {
-  const products = [P({ id: 1, name: 'Arroz', unit: 'kg', qty: 1, min_qty: 2 })];
-  const none = computeShoppingPlan({ entries: [], recipeItems: [], products });
-  assert.equal(none.items[0].to_buy, 1);
-  const full = computeShoppingPlan({ entries: [], recipeItems: [], products, incoming: { 1: 1 } });
-  assert.equal(full.items.length, 0);
-  assert.deepEqual(full.covered.map((c) => c.name), ['Arroz']);
-});
-
-test('lista de compras: encomenda parcial deixa só o que falta', () => {
-  const products = [P({ id: 1, name: 'Arroz', unit: 'kg', qty: 1, min_qty: 5 })];
-  const r = computeShoppingPlan({ entries: [], recipeItems: [], products, incoming: { 1: 1.5 } });
-  assert.equal(r.items[0].to_buy, 2.5);
-  assert.equal(r.items[0].incoming, 1.5);
-});
-
-test('lista de compras: compra-se o que falta (plano + mínimo - stock - encomendado), sem quantidade habitual', () => {
-  const products = [P({ id: 1, name: 'Cerveja', unit: 'un', qty: 10, min_qty: 12, order_qty: 24 })];
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products }).items[0].to_buy, 2);
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products, incoming: { 1: 1 } }).items[0].to_buy, 1);
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products: [P({ id: 2, name: 'Tosta mista', unit: 'un', qty: 0, min_qty: 5, track_mode: 'sem_stock' })] }).items.length, 0, 'sem stock: nunca entra');
-});
-
-test('produtos por nível não entram na lista por quantidade e aparecem em "repor" quando pouco/acabou', () => {
-  const products = [
-    P({ id: 1, name: 'Sal', unit: 'kg', track_mode: 'nivel', stock_level: 'acabou' }),
-    P({ id: 2, name: 'Açúcar', unit: 'kg', track_mode: 'nivel', stock_level: 'ok' }),
-    P({ id: 3, name: 'Fermento', unit: 'un', track_mode: 'nivel', stock_level: 'pouco', order_qty: 2 }),
-  ];
-  assert.equal(computeShoppingPlan({ entries: [], recipeItems: [], products }).items.length, 0);
-  const rs = computeLevelRestock({ products });
-  assert.deepEqual(rs.map((x) => [x.name, x.to_buy]), [['Fermento', null], ['Sal', null]], 'sem número: quem compra escreve');
-  assert.equal(computeLevelRestock({ products, incoming: { 1: 1 } }).length, 1, 'já encomendado não volta a aparecer');
-  assert.equal(isLowStock(products[0]), true);
-  assert.equal(isLowStock(products[1]), false);
-});

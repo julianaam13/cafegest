@@ -4,6 +4,7 @@ import { createDb } from './db.js';
 import { createApp } from './app.js';
 import { seedAll } from './seed.js';
 import { migrate } from './migrate.js';
+import { runPlanConsumption } from './lib/planConsumption.js';
 
 const config = loadConfig();
 const logger = createLogger({ dir: config.logDir });
@@ -69,4 +70,8 @@ const HINTS = {
   } catch (err) {
     logger.error('seed_failed', { error: err.message, code: err.code, hint: 'O esquema (db/schema.sql) só é carregado quando o volume da BD é criado; as migrações (src/migrate.js) atualizam bases antigas.' });
   }
+  // Às 9h sai do stock o que o plano do dia usa (verifica a cada 5 minutos; ao ligar, faz o que faltar)
+  const consume = () => runPlanConsumption(db, config, logger).catch((err) => logger.error('plan_consumption_failed', { error: err.message }));
+  await consume();
+  setInterval(consume, 5 * 60 * 1000).unref();
 })();

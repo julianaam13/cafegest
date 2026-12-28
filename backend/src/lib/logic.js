@@ -25,10 +25,9 @@ export function applyMovement(current, type, qty) {
   return next;
 }
 
-// Stock baixo: por quantidade, abaixo do mínimo; por nível (sal, açúcar...), "pouco" ou "acabou"
+// Produtos por nível (sal, açúcar...): há / pouco / acabou
 export const LEVELS = ['ok', 'pouco', 'acabou'];
 export const isLevelProduct = (p) => p.track_mode === 'nivel';
-export const isLowStock = (p) => (isLevelProduct(p) ? (p.stock_level ?? 'ok') !== 'ok' : Number(p.qty) < Number(p.min_qty));
 
 // ---------- Datas ----------
 
@@ -41,26 +40,6 @@ export function daysBetween(fromYmd, toYmd) {
   return Math.round((parseYmd(toYmd) - parseYmd(fromYmd)) / 86400000);
 }
 
-// Estado da validade: expirado | a_expirar (<= warnDays) | ok | null (sem validade)
-export function expiryStatus(expiryYmd, todayYmd, warnDays = 7) {
-  if (!expiryYmd) return null;
-  const days = daysBetween(todayYmd, expiryYmd);
-  if (days < 0) return { status: 'expirado', days };
-  if (days <= warnDays) return { status: 'a_expirar', days };
-  return { status: 'ok', days };
-}
-
-// Prazo "dura N dias" (bolos, pão...): conta a partir da última entrega.
-// -> null (sem prazo, sem entrega registada ou sem stock) | { status: 'ok' | 'ultimo_dia' | 'passou', age, days }
-export function shelfStatus(lastDeliveryYmd, shelfDays, todayYmd, qty = 1) {
-  if (!shelfDays || !lastDeliveryYmd || !(Number(qty) > 0)) return null;
-  const age = daysBetween(String(lastDeliveryYmd).slice(0, 10), todayYmd);
-  const days = Number(shelfDays);
-  if (age > days) return { status: 'passou', age, days };
-  if (age === days) return { status: 'ultimo_dia', age, days };
-  return { status: 'ok', age, days };
-}
-
 // Segunda-feira da semana a que a data pertence
 export function mondayOf(ymd) {
   const t = parseYmd(ymd);
@@ -69,102 +48,131 @@ export function mondayOf(ymd) {
   return new Date(t - back * 86400000).toISOString().slice(0, 10);
 }
 
-// ---------- Planeamento e lista de compras ----------
+// Domingo da semana a que a data pertence
+export const sundayOf = (ymd) => new Date(parseYmd(mondayOf(ymd)) + 6 * 86400000).toISOString().slice(0, 10);
 
-// entries:     [{ recipe_id, portions }]
-// recipeItems: [{ recipe_id, product_id, qty }]   (qty por dose)
-// products:    [{ id, name, unit, qty, min_qty, supplier_id, supplier_name, track_mode, stock_level, order_qty }]
-// incoming:    { [product_id]: quantidade já encomendada e ainda não recebida }
+// ---------- Planeamento, lista de compras e encomendas ----------
 //
-// Necessário = o que o plano gasta + o mínimo que tem de ficar - o que há em stock.
-// O que já está encomendado (por encomendar ou encomendado) conta como stock a chegar:
-//  - se cobre tudo, o produto sai da lista ("covered");
-//  - se cobre só parte, fica o que ainda falta.
-// Produtos controlados por nível (sal, açúcar...) não entram aqui: ver computeLevelRestock.
-export function computeShoppingPlan({ entries, recipeItems, products, incoming = {} }) {
-  const itemsByRecipe = new Map();
-  for (const ri of recipeItems) {
-    if (!itemsByRecipe.has(ri.recipe_id)) itemsByRecipe.set(ri.recipe_id, []);
-    itemsByRecipe.get(ri.recipe_id).push(ri);
-  }
+// "need" = Map(product_id -> { qty, days: [{ date, qty, recipes: [nome, ...] }] }): o que o plano gasta
+// num intervalo de dias (de hoje até ao fim da semana, na lista de compras; até ao fim da semana seguinte,
+// nas encomendas). incoming = { product_id: quantidade já encomendada e ainda não recebida }.
 
-  const required = new Map();
-  for (const e of entries) {
-    for (const ri of itemsByRecipe.get(e.recipe_id) || []) {
-      required.set(ri.product_id, (required.get(ri.product_id) || 0) + Number(ri.qty) * Number(e.portions));
-    }
-  }
+// Arredonda para cima: unidades inteiras; kg / l à décima. Com embalagem (grade de 24...), embalagens inteiras.
+export function roundUp(qty, unit, packSize = null) {
+  if (!(qty > 0)) return 0;
+  const pack = Number(packSize) || 0;
+  if (pack > 0) return round3(Math.ceil(qty / pack - 1e-9) * pack);
+  if (unit === 'un') return Math.ceil(qty - 1e-9);
+  return round3(Math.ceil(qty * 10 - 1e-9) / 10);
+}
 
+const kindOf = (p) => p.supplier_kind ?? 'compra'; // sem fornecedor = compra (vai-se à loja)
+const bySupplierThenName = (a, b) =>
+  (a.supplier_name || '\uffff').localeCompare(b.supplier_name || '\uffff', 'pt') || a.name.localeCompare(b.name, 'pt');
+const supplierOf = (p) => ({ supplier_id: p.supplier_id ?? null, supplier_name: p.supplier_name ?? null, supplier_kind: kindOf(p) });
+
+// Lista de compras (supermercado): o que o plano ainda gasta até ao fim da semana - stock - já encomendado.
+// Os produtos de encomenda não entram (só se o gerente os pedir: ver os pedidos).
+export function computeChecklist({ products, need, incoming = {} }) {
   const items = [];
   const covered = [];
   for (const p of products) {
-    if (isLevelProduct(p) || p.track_mode === 'sem_stock') continue;
-    const req = round3(required.get(p.id) || 0);
+    if (p.track_mode !== 'quantidade' || kindOf(p) !== 'compra') continue;
+    const n = need.get(p.id);
+    const req = round3(n?.qty || 0);
     const stock = Number(p.qty);
-    const min = Number(p.min_qty);
-    const need = round3(Math.max(0, req + min - stock));
-    if (need <= 0) continue;
-
+    if (req <= stock) continue;
     const inc = round3(Number(incoming[p.id] || 0));
-    const net = round3(Math.max(0, need - inc));
-    if (net <= 0) {
-      covered.push({ product_id: p.id, name: p.name, unit: p.unit, incoming: inc });
-      continue;
-    }
-
-    let reason;
-    if (req > stock) reason = 'falta_plano'; // não chega para o plano
-    else if (req > 0 && stock - req < min) reason = 'abaixo_minimo_apos_plano';
-    else reason = 'stock_baixo';
-
-    // Compra-se o que falta para o plano da semana + o mínimo extra (sem "quantidade habitual")
-    const toBuy = net;
-
+    const net = round3(req - stock - inc);
+    if (net <= 0) { covered.push({ product_id: p.id, name: p.name, unit: p.unit, incoming: inc }); continue; }
     items.push({
-      product_id: p.id,
-      name: p.name,
-      unit: p.unit,
-      stock,
-      min_qty: min,
-      required: req,
-      missing_for_plan: round3(Math.max(0, req - stock)),
-      needed: need,
-      incoming: inc,
-      to_buy: toBuy,
-      reason,
-      supplier_id: p.supplier_id ?? null,
-      supplier_name: p.supplier_name ?? null,
-      supplier_kind: p.supplier_kind ?? 'compra', // sem fornecedor = compra (vai-se à loja)
+      product_id: p.id, name: p.name, unit: p.unit, stock, required: req, incoming: inc,
+      to_buy: roundUp(net, p.unit), reason: 'plano', days: n?.days || [], ...supplierOf(p),
     });
   }
-
-  const bySupplier = (a, b) =>
-    (a.supplier_name || '￿').localeCompare(b.supplier_name || '￿', 'pt') || a.name.localeCompare(b.name, 'pt');
-  items.sort(bySupplier);
+  items.sort(bySupplierThenName);
   return { items, covered };
 }
 
-// Compatível com o uso anterior: só devolve a lista de itens a comprar
-export function computeShoppingList(args) {
-  return computeShoppingPlan(args).items;
+// Produtos por nível que estão "pouco" ou "acabou" (sem quantidade: pergunta-se ao gerente)
+export function computeLevelRestock({ products, incoming = {}, kind = 'compra' }) {
+  return products
+    .filter((p) => isLevelProduct(p) && kindOf(p) === kind && (p.stock_level ?? 'ok') !== 'ok' && !Number(incoming[p.id] || 0))
+    .map((p) => ({ product_id: p.id, name: p.name, unit: p.unit, level: p.stock_level, to_buy: null, reason: 'nivel', ...supplierOf(p) }))
+    .sort(bySupplierThenName);
 }
 
-// Produtos controlados por nível: aparecem para repor quando estão "pouco" ou "acabou",
-// a menos que já exista uma encomenda em curso.
-export function computeLevelRestock({ products, incoming = {} }) {
-  return products
-    .filter((p) => isLevelProduct(p) && (p.stock_level ?? 'ok') !== 'ok' && !Number(incoming[p.id] || 0))
-    .map((p) => ({
-      product_id: p.id,
-      name: p.name,
-      unit: p.unit,
-      level: p.stock_level,
-      to_buy: null, // sem número: quem compra escreve quanto comprou (ou o gerente faz um pedido com quantidade)
-      supplier_id: p.supplier_id ?? null,
-      supplier_name: p.supplier_name ?? null,
-      supplier_kind: p.supplier_kind ?? 'compra',
-    }))
-    .sort((a, b) => (a.supplier_name || '￿').localeCompare(b.supplier_name || '￿', 'pt') || a.name.localeCompare(b.name, 'pt'));
+// Sugestões de encomenda (fornecedores que entregam à segunda, com a encomenda feita à sexta):
+//  - produtos do plano: o que o plano gasta até ao fim da semana seguinte - stock - já encomendado;
+//  - produtos de balcão (bebidas, gelados...): vendas médias por dia x dias até ao fim da semana seguinte - stock;
+//  - por nível: "pouco" / "acabou", sem quantidade.
+// Os fornecedores de todos os dias (pão, bolos) não entram: chegam sozinhos (ver as entregas diárias).
+export function computeOrderSuggestions({ products, need, incoming = {}, avgPerDay = new Map(), rangeDays = 7 }) {
+  const out = [];
+  for (const p of products) {
+    if (kindOf(p) !== 'encomenda' || (p.delivery_mode ?? 'semanal') !== 'semanal') continue;
+    if (isLevelProduct(p)) {
+      if ((p.stock_level ?? 'ok') !== 'ok' && !Number(incoming[p.id] || 0)) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: null, level: p.stock_level, source: 'nivel', ...supplierOf(p) });
+      continue;
+    }
+    if (p.track_mode !== 'quantidade') continue;
+    const stock = Number(p.qty);
+    const inc = round3(Number(incoming[p.id] || 0));
+    const pack = { pack_size: p.pack_size == null ? null : Number(p.pack_size), pack_name: p.pack_name ?? null };
+    const n = need.get(p.id);
+    if (n && n.qty > 0) {
+      const net = round3(n.qty - stock - inc);
+      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'plano', required: round3(n.qty), stock, incoming: inc, days: n.days, ...pack, ...supplierOf(p) });
+      continue;
+    }
+    const avg = Number(avgPerDay.get(p.id) || 0);
+    if (Number(p.for_sale) === 1 && avg > 0) {
+      const target = avg * rangeDays;
+      const net = target - stock - inc;
+      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'vendas', per_week: Math.round(avg * 7), stock, incoming: inc, ...pack, ...supplierOf(p) });
+    }
+  }
+  return out.sort(bySupplierThenName);
+}
+
+// Agrupa linhas por fornecedor
+export function groupBySupplier(lines) {
+  const groups = new Map();
+  for (const l of lines) {
+    const k = l.supplier_id || 0;
+    if (!groups.has(k)) groups.set(k, { supplier_id: l.supplier_id ?? null, supplier_name: l.supplier_name ?? null, items: [] });
+    groups.get(k).items.push(l);
+  }
+  return [...groups.values()].sort((a, b) => (a.supplier_name || '').localeCompare(b.supplier_name || '', 'pt'));
+}
+
+// Stock baixo (urgente):
+//  - o plano de hoje (se ainda não saiu do stock) e de amanhã precisa de mais do que há;
+//  - produtos de balcão de entrega semanal com menos de 2 dias de vendas;
+//  - por nível: "pouco" / "acabou".
+// need2d: Map(product_id -> { qty, today: bool }) | avgPerDay: Map(product_id -> vendas médias por dia)
+export function computeUrgentLow({ products, need2d, avgPerDay = new Map(), incoming = {} }) {
+  const out = [];
+  for (const p of products) {
+    if (isLevelProduct(p)) {
+      if ((p.stock_level ?? 'ok') !== 'ok') out.push({ ...p, level: p.stock_level, reason: 'nivel' });
+      continue;
+    }
+    if (p.track_mode !== 'quantidade' || (p.delivery_mode ?? 'semanal') === 'diario') continue;
+    const stock = Number(p.qty);
+    const n = need2d.get(p.id);
+    if (n && n.qty > 0) {
+      const inc = Number(incoming[p.id] || 0);
+      // já encomendado e chega a tempo (ex.: talho à segunda): não é urgente
+      if (stock < n.qty && stock + inc < n.qty) out.push({ ...p, level: null, reason: 'plano', need_2d: round3(n.qty), missing: round3(n.qty - stock - inc), when: n.today ? 'hoje e amanhã' : 'amanhã', incoming: inc });
+      continue;
+    }
+    const avg = Number(avgPerDay.get(p.id) || 0);
+    if (Number(p.for_sale) === 1 && avg > 0 && stock < avg * 2) {
+      out.push({ ...p, level: null, reason: 'vendas', days_left: Math.round((stock / avg) * 10) / 10, incoming: Number(incoming[p.id] || 0) });
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'pt'));
 }
 
 // ---------- Estatísticas de vendas ----------
@@ -187,6 +195,8 @@ export function summarizeProductStats(rows) {
       waste_rate: produced ? Math.round((leftover / produced) * 1000) / 10 : 0, // %
       sellout_days: selloutDays,
       sellout_rate: days ? Math.round((selloutDays / days) * 1000) / 10 : 0, // %
+      // "esgotou" e "dispensado" só fazem sentido nos produtos que chegam todos os dias (bolos, pão...)
+      daily: r.daily === undefined ? true : Number(r.daily) === 1,
     };
   });
 
@@ -196,9 +206,9 @@ export function summarizeProductStats(rows) {
     top: bySold.slice(0, 5),
     bottom: [...bySold].reverse().slice(0, 5),
     // esgotam com frequência: esgotou em >= 30% dos dias (mín. 5 dias de registo)
-    frequent_sellouts: products.filter((p) => p.days >= 5 && p.sellout_rate >= 30).sort((a, b) => b.sellout_rate - a.sellout_rate),
-    // sobram em excesso: >= 20% do produzido/comprado ficou por vender
-    excess: products.filter((p) => p.waste_rate >= 20).sort((a, b) => b.waste_rate - a.waste_rate),
+    frequent_sellouts: products.filter((p) => p.daily && p.days >= 5 && p.sellout_rate >= 30).sort((a, b) => b.sellout_rate - a.sellout_rate),
+    // dispensam-se muito: >= 20% do que chegou foi deitado fora
+    excess: products.filter((p) => p.daily && p.waste_rate >= 20).sort((a, b) => b.waste_rate - a.waste_rate),
   };
 }
 

@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkPrice, median } from '../src/lib/pricing.js';
-import { shelfStatus, computeShoppingPlan } from '../src/lib/logic.js';
+import { computeChecklist } from '../src/lib/logic.js';
 import { startApp, tokenFor } from './helpers.js';
 
 test('median: par, ímpar e vazio', () => {
@@ -43,27 +43,15 @@ test('preço: sem histórico usa o custo médio; sem nada só os limites fixos',
   assert.equal(checkPrice({ unitPrice: 60, qty: 1 }).level, 'ok');
 });
 
-test('prazo "dura N dias": ok, último dia, passou, sem prazo e sem stock', () => {
-  assert.equal(shelfStatus('2026-12-10', 2, '2026-12-11', 5).status, 'ok');
-  assert.equal(shelfStatus('2026-12-10', 2, '2026-12-12', 5).status, 'ultimo_dia');
-  const p = shelfStatus('2026-12-10', 2, '2026-12-13', 5);
-  assert.equal(p.status, 'passou');
-  assert.equal(p.age, 3);
-  assert.equal(shelfStatus('2026-12-10', null, '2026-12-13', 5), null);
-  assert.equal(shelfStatus('2026-12-10', 2, '2026-12-13', 0), null);
-});
-
-test('lista de compras: leva o tipo de fornecedor', () => {
+test('lista de compras: leva o tipo de fornecedor; sem fornecedor conta como compra', () => {
   const products = [
-    { id: 1, name: 'Filetes', unit: 'kg', qty: 1, min_qty: 2, supplier_name: 'Talho', supplier_kind: 'encomenda', order_qty: 4, track_mode: 'quantidade' },
-    { id: 2, name: 'Salsa', unit: 'ramo', qty: 0, min_qty: 2, supplier_name: 'Supermercado', supplier_kind: 'compra', order_qty: null, track_mode: 'quantidade' },
-    { id: 3, name: 'Sem fornecedor', unit: 'un', qty: 0, min_qty: 1, supplier_name: null, supplier_kind: null, order_qty: 2, track_mode: 'quantidade' },
+    { id: 2, name: 'Salsa', unit: 'kg', qty: 0, supplier_name: 'Supermercado', supplier_kind: 'compra', track_mode: 'quantidade' },
+    { id: 3, name: 'Sem fornecedor', unit: 'un', qty: 0, supplier_name: null, supplier_kind: null, track_mode: 'quantidade' },
   ];
-  const { items } = computeShoppingPlan({ entries: [], recipeItems: [], products });
-  const by = Object.fromEntries(items.map((i) => [i.name, i]));
-  assert.equal(by.Filetes.supplier_kind, 'encomenda');
-  assert.equal(by.Filetes.to_buy, 1, 'mínimo 2 - stock 1');
-  assert.equal(by['Sem fornecedor'].supplier_kind, 'compra', 'sem fornecedor conta como compra');
+  const need = new Map([[2, { qty: 0.2, days: [] }], [3, { qty: 1, days: [] }]]);
+  const by = Object.fromEntries(computeChecklist({ products, need }).items.map((i) => [i.name, i]));
+  assert.equal(by.Salsa.supplier_kind, 'compra');
+  assert.equal(by['Sem fornecedor'].supplier_kind, 'compra');
 });
 
 // --- API: receber encomenda com preço estranho ---

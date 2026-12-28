@@ -15,16 +15,16 @@ const OP_ID = /^[A-Za-z0-9_-]{8,64}$/;
 export default function purchaseRoutes({ db, audit, requirePerm }) {
   const r = Router();
 
-  // Pedido do gerente para a lista de compras: comprar este produto (do supermercado), mesmo que haja stock.
+  // Pedido do gerente para a lista de compras: comprar este produto, mesmo que haja stock.
+  // Também serve para os produtos de encomenda que acabaram a meio da semana (vai-se buscar ao supermercado).
   // Um só pedido aberto por produto: pedir outra vez atualiza o mesmo (sem duplicados).
   r.post('/shopping-requests', requirePerm('orders:create'), ah(async (req, res) => {
     const b = req.body || {};
     const productId = v.id(b.product_id, 'produto');
     const qty = b.qty === undefined || b.qty === null || b.qty === '' ? null : v.quantity(b.qty, 'quantidade', { max: 100000 });
     const note = v.str(b.note, 'nota', { max: 200, optional: true });
-    const p = await db.query('SELECT p.name, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
+    const p = await db.query("SELECT name FROM products WHERE id = ? AND track_mode <> 'sem_stock'", [productId]);
     if (!p.length) throw new HttpError(404, 'Produto não encontrado');
-    if (p[0].kind === 'encomenda') throw new HttpError(400, `${p[0].name} é de encomenda: use Encomendas.`);
     const open = await db.query('SELECT id FROM shopping_requests WHERE product_id = ? AND done_at IS NULL', [productId]);
     let id;
     if (open.length) {
@@ -67,9 +67,14 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
       try {
         let reasons = null;
         const status = await db.tx(async (q) => {
-          const prod = await q('SELECT name, unit, track_mode, qty, unit_cost FROM products WHERE id = ? FOR UPDATE', [op.product_id]);
+          const prod = await q('SELECT p.name, p.unit, p.track_mode, p.qty, p.unit_cost, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ? FOR UPDATE', [op.product_id]);
           if (!prod.length) throw new HttpError(404, 'Produto não encontrado');
           const p = prod[0];
+          // Produtos de encomenda só se compram na loja quando o gerente pediu
+          if (p.kind === 'encomenda') {
+            const asked = await q('SELECT id FROM shopping_requests WHERE product_id = ? AND done_at IS NULL', [op.product_id]);
+            if (!asked.length) throw new HttpError(400, `${p.name} é de encomenda: só se compra na loja se o gerente pedir.`);
+          }
           // Preço fora do normal: a compra NÃO é aplicada e volta ao telemóvel para corrigir ou confirmar.
           // (Não se grava o op_id, por isso a mesma compra pode ser reenviada depois de corrigida.)
           const hasPrice = op.unit_price !== null && op.unit_price > 0;

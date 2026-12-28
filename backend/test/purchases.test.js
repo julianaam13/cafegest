@@ -11,7 +11,7 @@ const handler = (sql, params) => {
     if (seen.has(params[0])) return { affectedRows: 0 };
     seen.add(params[0]); return { affectedRows: 1 };
   }
-  if (/SELECT name, unit, track_mode, qty, unit_cost FROM products/.test(sql)) return products[params[0]] ? [products[params[0]]] : [];
+  if (/SELECT p.name, p.unit, p.track_mode, p.qty, p.unit_cost, s.kind FROM products p/.test(sql)) return products[params[0]] ? [products[params[0]]] : [];
   if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return products[params[0]] ? [{ qty: products[params[0]].qty }] : [];
   if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
   return [];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_DATE, addDays, currentItems, entryDate, groupVersions, impactOf, itemsAt, versionAt } from '../src/lib/recipeVersions.js';
 import { planRev } from '../src/routes/plans.js';
-import { computeShoppingPlan } from '../src/lib/logic.js';
+import { needBetween } from '../src/lib/shopping.js';
 
 const rows = [
   { recipe_id: 1, valid_from: BASE_DATE, product_id: 10, qty: '0.200' },
@@ -44,16 +44,20 @@ test('plano: a revisão muda quando as refeições mudam (a ordem não conta)', 
   assert.notEqual(planRev(a), planRev([{ ...a[0], portions: 11 }, a[1]]));
 });
 
-test('lista de compras: pratos com versões diferentes na mesma semana', () => {
-  // o mesmo prato em dois dias, cada um com a sua versão (chaves diferentes)
-  const entries = [{ recipe_id: '1@2000-01-01', portions: 10 }, { recipe_id: '1@2027-01-05', portions: 10 }];
-  const recipeItems = [
-    { recipe_id: '1@2000-01-01', product_id: 10, qty: 0.2 },
-    { recipe_id: '1@2027-01-05', product_id: 10, qty: 0.25 },
-  ];
-  const products = [{ id: 10, name: 'Bacalhau', unit: 'kg', qty: 0, min_qty: 0 }];
-  const { items } = computeShoppingPlan({ entries, recipeItems, products });
-  assert.equal(items[0].required, 4.5);
+test('lista de compras: o mesmo prato em dois dias usa a versão em vigor em cada dia', async () => {
+  const q = async (sql) => {
+    if (/FROM meal_plans p JOIN meal_plan_entries/.test(sql)) {
+      return [
+        { week_start: '2027-01-04', recipe_id: 1, portions: 10, day_of_week: 1, recipe_name: 'Bacalhau à Brás' }, // 04/01: versão antiga
+        { week_start: '2027-01-04', recipe_id: 1, portions: 10, day_of_week: 2, recipe_name: 'Bacalhau à Brás' }, // 05/01: versão nova
+      ];
+    }
+    if (/FROM recipe_items/.test(sql)) return rows;
+    return [];
+  };
+  const need = await needBetween(q, '2027-01-04', '2027-01-10');
+  assert.equal(need.get(10).qty, 4.5); // 10 x 0,2 + 10 x 0,25
+  assert.deepEqual(need.get(10).days.map((d) => [d.date, d.qty]), [['2027-01-04', 2], ['2027-01-05', 2.5]]);
 });
 
 // ---------- API ----------

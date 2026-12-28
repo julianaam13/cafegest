@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { ah } from '../lib/http.js';
+import { ah, todayStr } from '../lib/http.js';
+import { dailyDeliveries } from '../lib/shopping.js';
 import * as v from '../lib/validate.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { applyStockMovement } from '../lib/stock.js';
@@ -10,8 +11,30 @@ const STATUSES = ['pendente', 'encomendado', 'recebido', 'cancelado'];
 
 // Fluxo: o gerente decide as quantidades (cria encomendas) e o responsável pelas
 // compras contacta o fornecedor e acompanha até à receção.
-export default function orderRoutes({ db, audit, requirePerm }) {
+export default function orderRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
+  const today = () => todayStr(config?.timezone);
+
+  // Entregas diárias (pão, bolos...): a quantidade combinada aparece todos os dias em "A chegar";
+  // o gerente confirma que chegou (pode corrigir a quantidade) e entra no stock.
+  r.get('/deliveries/today', requirePerm('orders:read'), ah(async (req, res) => {
+    res.json({ date: today(), rows: await dailyDeliveries((sql, p) => db.query(sql, p), today()) });
+  }));
+
+  r.post('/deliveries/today', requirePerm('orders:update'), ah(async (req, res) => {
+    const productId = v.id(req.body?.product_id, 'produto');
+    const qty = v.quantity(req.body?.qty, 'quantidade', { allowZero: true, max: 100000 });
+    const day = today();
+    await db.tx(async (q) => {
+      const p = await q("SELECT p.name FROM products p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ? AND s.delivery_mode = 'diario'", [productId]);
+      if (!p.length) throw new HttpError(400, 'Este produto não tem entrega diária');
+      const ins = await q('INSERT IGNORE INTO daily_receipts (product_id, receipt_date, qty, username) VALUES (?, ?, ?, ?)', [productId, day, qty, req.user.username]);
+      if (!ins.affectedRows) throw new HttpError(409, `${p[0].name}: a entrega de hoje já foi confirmada`);
+      if (qty > 0) await applyStockMovement(q, { productId, type: 'entrada', qty, note: 'Entrega diária', user: req.user });
+    });
+    await audit(req, 'entrega_diaria', 'product', productId, String(qty));
+    res.status(201).json({ ok: true });
+  }));
 
   r.get('/orders', requirePerm('orders:read'), ah(async (req, res) => {
     const where = [];
@@ -19,8 +42,8 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     if (req.query.status) { where.push('o.status = ?'); params.push(v.oneOf(String(req.query.status), STATUSES, 'estado')); }
     const rows = await db.query(
       `SELECT o.id, o.item_name, o.product_id, o.qty, o.unit, o.supplier_id, s.name AS supplier_name, s.delivery_days,
-              o.status, o.note, o.unit_price, o.created_by_name, o.created_at, o.updated_at
-         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
+              o.status, o.note, o.unit_price, o.created_by_name, o.created_at, o.updated_at, p.pack_size, p.pack_name
+         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id LEFT JOIN products p ON p.id = o.product_id
          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY FIELD(o.status, 'pendente', 'encomendado', 'recebido', 'cancelado'), o.id DESC
         LIMIT 300`,
@@ -33,6 +56,8 @@ export default function orderRoutes({ db, audit, requirePerm }) {
     const raw = req.body?.items;
     if (!Array.isArray(raw) || raw.length === 0) throw new HttpError(400, 'Indique pelo menos um item a encomendar');
     if (raw.length > 50) throw new HttpError(400, 'Demasiados itens de uma só vez (máximo 50)');
+    // "Já encomendei" (sugestões): criam-se logo como feitas ao fornecedor
+    const initial = v.oneOf(req.body?.status ?? 'pendente', ['pendente', 'encomendado'], 'estado');
 
     const ids = await db.tx(async (q) => {
       const created = [];
@@ -59,8 +84,8 @@ export default function orderRoutes({ db, audit, requirePerm }) {
         }
 
         const ins = await q(
-          'INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, note, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [name, productId, qty, unit, supplierId, note, req.user.username],
+          'INSERT INTO orders (item_name, product_id, qty, unit, supplier_id, note, created_by_name, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [name, productId, qty, unit, supplierId, note, req.user.username, initial],
         );
         created.push(ins.insertId);
       }
