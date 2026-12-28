@@ -12,6 +12,10 @@ import { productFlows } from '../assistant/productFlow.jsx';
 import { orderFlows } from '../assistant/orderFlow.jsx';
 import { supplierFlows } from '../assistant/supplierFlow.jsx';
 
+// Botões que não respondem à pergunta (navegam: voltar, terminar, fazer outra coisa): contorno laranja
+const NAV = ['Voltar', 'Fazer outra coisa', 'Terminar', 'Procurar outra vez', 'Procurar outra', 'Escrever outro nome', 'Ver outro produto'];
+const isNav = (label) => NAV.includes(label);
+
 // "2 kg", "200 g", "1,5" (na unidade do produto) -> quantidade na unidade do produto
 function parseQty(text, unit) {
   const m = /^(\d+(?:[.,]\d+)?)\s*([a-zA-Z]+)?$/.exec(String(text).trim());
@@ -184,7 +188,7 @@ export default function Assistant() {
     ask({ kind: 'choice', options: UNITS, onAnswer: (unit) => {
       say('Em que categoria fica?');
       ask({ kind: 'choice', options: ['Por classificar', ...DEFAULT_CATEGORIES], onAnswer: (category) => guard(async () => {
-        const r = await post('/products', { name, category, unit, min_qty: 0 });
+        const r = await post('/products', { name, category, unit });
         const p = { id: r.id, name, unit, category, track_mode: 'quantidade' };
         ctx.products.push(p);
         say(`Produto "${name}" criado.`);
@@ -289,17 +293,20 @@ export default function Assistant() {
       ]);
       const lines = [];
       const manager = can('orders:read');
-      if (manager) lines.push(a.to_order_count ? `${a.to_order_count} produto(s) por encomendar${a.pending_count ? `, ${a.pending_count} encomenda(s) por fazer ao fornecedor` : ''}${a.waiting_count ? ` e ${a.waiting_count} à espera de chegar` : ''}.` : 'Nada por encomendar.');
+      if (manager) {
+        const n = a.to_order_count + (a.pending || []).length;
+        const arriving = (a.arriving || []).length + (a.daily || []).length;
+        lines.push(n ? `${n} produto(s) por encomendar${arriving ? ` e ${arriving} a chegar` : ''}.` : 'Nada por encomendar.');
+      }
       else lines.push(a.to_buy_count ? `${a.to_buy_count} compra(s) por fazer no supermercado.` : 'Nada para comprar.');
       lines.push(a.low.length ? `Stock baixo (hoje e amanhã): ${a.low.map((p) => p.name).join(', ')}.` : 'Nada em falta para hoje e amanhã.');
-      if (manager) lines.push((a.shelf || []).length ? `Prazo ultrapassado: ${a.shelf.map((p) => p.name).join(', ')}.` : 'Nenhum produto com o prazo ultrapassado.');
       if (can('plan:write')) lines.push(sugg.length ? `${sugg.length} prato(s) com doses a rever pelas vendas.` : 'As doses planeadas estão de acordo com as vendas.');
       say(<>{lines.map((l) => <div key={l}>{l}</div>)}<div style={{ marginTop: '.5rem' }}>
         {manager && <><Link to="/encomendas" className="go-inline">Encomendas ›</Link> · </>}
         <Link to={manager ? '/lista-compras' : '/compras'} className="go-inline">{manager ? 'Lista de compras ›' : 'Checklist de compras ›'}</Link>
       </div></>);
       again('Mais alguma coisa?', [
-        ...(manager && (a.to_order_count || a.pending_count || a.waiting_count) ? [['Tratar das encomendas', order.orderMenu]] : []),
+        ...(manager && (a.to_order_count || a.pending?.length || a.arriving?.length) ? [['Tratar das encomendas', order.orderMenu]] : []),
         ...(sugg.length ? [['Ver sugestões de doses', plan.suggestionsFlow]] : []),
       ]);
     });
@@ -319,7 +326,7 @@ export default function Assistant() {
         </div>
         <div className="chat-answer">
         {step?.kind === 'choice' && !busy && (
-          <div className="chat-options">{step.options.map((o) => <button key={o} className="btn" onClick={() => submitChoice(o)}>{o}</button>)}</div>
+          <div className="chat-options">{step.options.map((o) => <button key={o} className={`btn ${isNav(o) ? 'nav' : ''}`} onClick={() => submitChoice(o)}>{o}</button>)}</div>
         )}
         {step?.kind === 'text' && !busy && (
           <TextAnswer step={step} onSend={(v) => { say(v, 'user'); setStep(null); step.onAnswer(v); }} onError={(e) => say(e)} onExtra={submitExtra} />
@@ -348,7 +355,7 @@ function TextAnswer({ step, onSend, onError, onExtra }) {
         <button className="btn primary">Enviar</button>
       </form>
       {step.extra?.length > 0 && (
-        <div className="chat-options">{step.extra.map((x) => <button key={x[0]} className="btn" onClick={() => onExtra(x)}>{x[0]}</button>)}</div>
+        <div className="chat-options">{step.extra.map((x) => <button key={x[0]} className={`btn ${isNav(x[0]) ? 'nav' : ''}`} onClick={() => onExtra(x)}>{x[0]}</button>)}</div>
       )}
     </>
   );

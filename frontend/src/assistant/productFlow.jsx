@@ -7,9 +7,8 @@ import { cap, findByName, helpers } from './common.jsx';
 
 // O que o servidor espera num PUT /products/:id (o custo médio fica como está)
 const bodyOf = (p, patch = {}) => ({
-  name: p.name, category: p.category, unit: p.unit, min_qty: Number(p.min_qty) || 0, expiry_date: p.expiry_date || null,
-  shelf_days: p.shelf_days ?? null, supplier_id: p.supplier_id ?? null, for_sale: !!p.for_sale, track_mode: p.track_mode,
-  order_qty: p.order_qty ?? null, ...patch,
+  name: p.name, category: p.category, unit: p.unit, supplier_id: p.supplier_id ?? null, for_sale: !!p.for_sale, track_mode: p.track_mode,
+  sale_price: p.sale_price ?? null, pack_size: p.pack_size ?? null, pack_name: p.pack_name ?? null, daily_qty: p.daily_qty ?? null, ...patch,
 });
 
 export function productFlows(bot) {
@@ -35,11 +34,10 @@ export function productFlows(bot) {
       say(<>
         <strong>{p.name}</strong> <span className="muted">({p.category})</span>
         <ul className="plain">
-          <li>Em stock: {p.track_mode === 'nivel' ? level[p.stock_level] : fmtQty(p.qty, p.unit)}{p.low && <strong> — abaixo do mínimo</strong>}</li>
-          {p.track_mode !== 'nivel' && <li>Quantidade mínima: {fmtQty(p.min_qty, p.unit)}</li>}
+          <li>Em stock: {p.track_mode === 'nivel' ? level[p.stock_level] : fmtQty(p.qty, p.unit)}</li>
           <li>Fornecedor: {p.supplier_name || '—'}</li>
-          <li>Dura: {p.shelf_days ? `${p.shelf_days} dia(s) depois de chegar` : 'não se controla'}</li>
-          <li>Quantidade habitual de encomenda: {p.order_qty ? fmtQty(p.order_qty, p.unit) : 'sem quantidade definida'}</li>
+          {p.pack_size && <li>Encomenda-se em: {p.pack_name || 'caixa'} de {fmtQty(p.pack_size, p.unit)}</li>}
+          {p.daily_qty && <li>Entrega diária: {fmtQty(p.daily_qty, p.unit)}</li>}
           {p.unit_cost !== undefined && <li>Custo médio: {p.unit_cost == null ? '—' : `${fmtEur(p.unit_cost)} / ${p.unit}`}</li>}
         </ul>
         <Link to={`/stock?produto=${encodeURIComponent(p.name)}`}>Ver no stock →</Link>
@@ -52,14 +50,11 @@ export function productFlows(bot) {
         ...(edit ? [] : [['Ver outro produto', productFlow], ['Fazer outra coisa', () => bot.start()]]),
       ];
       if (!edit) {
-        say('Este produto é de encomenda: os dados (mínimo, fornecedor, prazo) muda o gerente.');
+        say('Este produto é de encomenda: os dados (fornecedor, embalagem...) muda o gerente.');
         return ask({ kind: 'choice', options: opts.map((o) => o[0]), onAnswer: (l) => opts.find((o) => o[0] === l)[1]() });
       }
       opts.splice(opts.length, 0,
-        ...(p.track_mode !== 'nivel' ? [['Mudar a quantidade mínima', () => editNumber(p, 'min_qty', 'Nova quantidade mínima', true)]] : []),
-        ['Mudar a quantidade habitual de encomenda', () => editNumber(p, 'order_qty', 'Quantidade habitual de encomenda', false, true)],
         ['Mudar o fornecedor', () => editSupplier(p)],
-        ['Mudar "dura N dias"', () => editShelf(p)],
         ['Mudar a categoria', () => editCategory(p)],
         ['Mudar o nome', () => editName(p)],
         ['Ver outro produto', productFlow],
@@ -78,16 +73,6 @@ export function productFlows(bot) {
     });
   }
 
-  function editNumber(p, field, label, allowZero, clearable = false) {
-    h.askNumber(`${label} (${p.unit})?`, {
-      placeholder: 'Ex.: 5', allowZero, extra: [...(clearable ? [['Sem quantidade definida', () => confirmSet(null)]] : []), ['Voltar', () => showProduct(p.id)]],
-      onAnswer: (n) => confirmSet(n),
-    });
-    function confirmSet(n) {
-      h.confirm(`${p.name}: ${label.toLowerCase()} passa a ${n == null ? 'não definida' : fmtQty(n, p.unit)}.`, () => saveProduct(p, { [field]: n }, 'Guardado.'), () => showProduct(p.id));
-    }
-  }
-
   function editSupplier(p) {
     guard(async () => {
       const sups = (await get('/suppliers')).filter((s) => can('orders:create') || s.kind === 'compra');
@@ -95,17 +80,6 @@ export function productFlows(bot) {
         (s) => h.confirm(`${p.name}: fornecedor passa a ${s.name}.`, () => saveProduct(p, { supplier_id: s.id }, 'Guardado.'), () => showProduct(p.id)),
         [['Sem fornecedor', () => saveProduct(p, { supplier_id: null }, 'Fornecedor retirado.')], ['Voltar', () => showProduct(p.id)]]);
     });
-  }
-
-  function editShelf(p) {
-    say('Quantos dias dura depois de chegar? (bolos, pão...)');
-    ask({ kind: 'choice', options: ['1 dia', '2 dias', '3 dias', '5 dias', '7 dias', 'Outro', 'Não se estraga depressa (não controlar)', 'Voltar'], onAnswer: (l) => {
-      if (l === 'Voltar') return showProduct(p.id);
-      if (l.startsWith('Não se estraga')) return saveProduct(p, { shelf_days: null }, 'Deixou de se controlar o prazo.');
-      if (l === 'Outro') return h.askNumber('Quantos dias?', { integer: true, max: 365, onAnswer: (n) => saveProduct(p, { shelf_days: n }, `Dura ${n} dia(s).`) });
-      const n = Number(l.split(' ')[0]);
-      return saveProduct(p, { shelf_days: n }, `Dura ${n} dia(s).`);
-    } });
   }
 
   function editCategory(p) {
@@ -133,7 +107,7 @@ export function productFlows(bot) {
     }, [['Voltar', () => showProduct(p.id)]]);
   }
 
-  // Criar: categoria, unidade, controlo, fornecedor, prazo, mínimo e stock inicial -> resumo -> confirmar
+  // Criar: categoria, unidade, controlo, fornecedor e stock inicial -> resumo -> confirmar
   function createProduct(name) {
     guard(async () => {
       const [cats, allSups] = await Promise.all([get('/products/categories').catch(() => []), get('/suppliers').catch(() => [])]);
@@ -143,30 +117,19 @@ export function productFlows(bot) {
       const categories = [...new Set([...DEFAULT_CATEGORIES, ...cats])];
       const summary = () => [
         `Produto "${p.name}"`, `categoria ${p.category}`, `unidade ${p.unit}`,
-        p.track_mode === 'nivel' ? 'controlado por nível' : `mínimo ${p.min_qty} ${p.unit}, em stock ${p.qty} ${p.unit}`,
-        `fornecedor ${p.supplier_name || '—'}`, p.shelf_days ? `dura ${p.shelf_days} dia(s)` : null,
+        p.track_mode === 'nivel' ? 'controlado por nível' : `em stock ${p.qty} ${p.unit}`,
+        `fornecedor ${p.supplier_name || '—'}`,
       ].filter(Boolean).join(', ');
       const finish = () => h.confirm(`${summary()}. Criar?`, () => guard(async () => {
         const r = await post('/products', {
-          name: p.name, category: p.category, unit: p.unit, track_mode: p.track_mode, supplier_id: p.supplier_id ?? null, shelf_days: p.shelf_days ?? null,
-          ...(p.track_mode === 'quantidade' ? { min_qty: p.min_qty, qty: p.qty } : {}),
+          name: p.name, category: p.category, unit: p.unit, track_mode: p.track_mode, supplier_id: p.supplier_id ?? null,
+          ...(p.track_mode === 'quantidade' ? { qty: p.qty } : {}),
         });
         say(`"${p.name}" adicionado ao stock.`);
         showProduct(r.id);
       }), () => again('Produto não criado.'), 'Criar');
-      const askShelf = () => {
-        say('Estraga-se depressa? (bolos, pão...)');
-        ask({ kind: 'choice', options: ['Não', '1 dia', '2 dias', '3 dias', 'Outro'], onAnswer: (l) => {
-          if (l === 'Não') return finish();
-          if (l === 'Outro') return h.askNumber('Quantos dias dura?', { integer: true, max: 365, onAnswer: (n) => { p.shelf_days = n; finish(); } });
-          p.shelf_days = Number(l.split(' ')[0]); return finish();
-        } });
-      };
-      const askSupplier = () => h.pick('Quem fornece?', sups, (s) => s.name, (s) => { p.supplier_id = s.id; p.supplier_name = s.name; askShelf(); }, [['Sem fornecedor', askShelf]]);
-      const askQty = () => h.askNumber('Quantidade mínima? (abaixo disto aparece o alerta; 0 se não interessa)', { placeholder: '0', allowZero: true, onAnswer: (n) => {
-        p.min_qty = n;
-        h.askNumber('Quanto há agora em stock? (0 se ainda não chegou)', { placeholder: '0', allowZero: true, onAnswer: (q) => { p.qty = q; askSupplier(); } });
-      } });
+      const askSupplier = () => h.pick('Quem fornece?', sups, (s) => s.name, (s) => { p.supplier_id = s.id; p.supplier_name = s.name; finish(); }, [['Sem fornecedor', finish]]);
+      const askQty = () => h.askNumber('Quanto há agora em stock? (0 se ainda não chegou)', { placeholder: '0', allowZero: true, onAnswer: (q) => { p.qty = q; askSupplier(); } });
       h.pick('Em que categoria fica?', categories, (c) => c, (c) => { p.category = c; askUnit(); },
         [['Outra…', () => h.askText('Escreva a categoria:', { maxLength: 50, onAnswer: (c) => { p.category = cap(c); askUnit(); } })]]);
       function askUnit() {

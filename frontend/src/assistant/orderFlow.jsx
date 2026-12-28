@@ -48,7 +48,7 @@ export function orderFlows(bot) {
       const { exact, similar } = findByName(list, term);
       const found = exact ? [exact, ...similar] : similar;
       say(found.length ? 'Qual destes?' : 'Não encontrei nenhum produto com esse nome.');
-      h.pick(null, found, (p) => p.name, (p) => orderQty({ product_id: p.id, name: p.name, unit: p.unit, supplier: p.supplier_name, usual: p.order_qty }),
+      h.pick(null, found, (p) => p.name, (p) => orderQty({ product_id: p.id, name: p.name, unit: p.unit, supplier: p.supplier_name, usual: p.pack_size }),
         [['Item avulso (não está no stock)', () => avulso(term)], ['Procurar outra vez', createOrder], ['Voltar', orderMenu]]);
     }) });
   }
@@ -61,7 +61,7 @@ export function orderFlows(bot) {
     const usual = item.usual ? Number(item.usual) : null;
     h.askNumber(`Que quantidade de "${item.name}" (${item.unit})?`, {
       placeholder: usual ? fmtNum(usual) : 'Ex.: 5',
-      extra: usual ? [[`Usar a habitual (${fmtQty(usual, item.unit)})`, () => confirmOrder(usual)]] : [],
+      extra: usual ? [[`Uma embalagem (${fmtQty(usual, item.unit)})`, () => confirmOrder(usual)]] : [],
       onAnswer: (n) => confirmOrder(n),
     });
     function confirmOrder(n) {
