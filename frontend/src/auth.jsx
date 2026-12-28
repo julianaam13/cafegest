@@ -86,6 +86,30 @@ export function AuthProvider({ children }) {
     });
   }, [logout, openChecklist]);
 
+  // Checklist do telemóvel: confirma com o servidor que o acesso continua válido (a cada 30 s, ao voltar à app e
+  // ao marcar um produto). Se o gerente o terminou, a checklist fecha logo e volta ao início de sessão.
+  const lastCheck = useRef(0);
+  const checkAccess = useCallback(async ({ force = false } = {}) => {
+    if (sessionRef.current?.scope !== 'checklist') return;
+    if (!force && Date.now() - lastCheck.current < 5000) return;
+    lastCheck.current = Date.now();
+    if (!getToken()) { openChecklist({ force: true }); return; }
+    try {
+      await api('GET', '/auth/me');
+    } catch (e) {
+      // O servidor respondeu "não": pede já um acesso novo; se foi terminado pelo gerente, fecha a checklist e avisa
+      if (!failureKind(e)) openChecklist({ force: true });
+    }
+  }, [openChecklist]);
+  useEffect(() => {
+    if (session?.scope !== 'checklist') return undefined;
+    const tick = () => { if (document.visibilityState !== 'hidden') checkAccess(); };
+    const t = setInterval(tick, 30000);
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(t); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
+  }, [session?.scope, checkAccess]);
+
   // Voltou a rede e a checklist ainda não tem acesso: pede-o agora
   useEffect(() => {
     const online = () => { if (sessionRef.current?.scope === 'checklist' && !getToken()) openChecklist({ force: true }); };
@@ -149,13 +173,14 @@ export function AuthProvider({ children }) {
     access,
     login,
     openChecklist,
+    checkAccess,
     activateDevice,
     deactivateDevice,
     logout: async () => {
       if (session?.scope !== 'checklist') { try { await api('POST', '/auth/logout', {}); } catch { /* sessão já inválida */ } }
       logout();
     },
-  }), [session, loading, notice, hasDevice, access, login, logout, openChecklist, activateDevice, deactivateDevice]);
+  }), [session, loading, notice, hasDevice, access, login, logout, openChecklist, checkAccess, activateDevice, deactivateDevice]);
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

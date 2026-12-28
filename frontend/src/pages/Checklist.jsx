@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { failureKind, get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, PageHead, fmtEur, fmtNum, mondayOf, todayLocal, useStored, Notice } from '../ui.jsx';
+import { Alert, Badge, PageHead, Toolbar, fmtEur, fmtNum, mondayOf, todayLocal, useStored, Notice } from '../ui.jsx';
 import { createQueue, loadSnapshot, saveSnapshot } from '../lib/offlineQueue.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
 import { checkPrice } from '../lib/priceCheck.js';
@@ -24,7 +24,7 @@ const FAIL_TEXT = {
 //  - as compras confirmadas ficam numa fila e sincronizam quando houver ligação;
 //  - cada compra tem um identificador próprio, por isso reenviar não soma duas vezes ao stock.
 export default function Checklist() {
-  const { can, checklistOnly, access, user } = useAuth();
+  const { can, checklistOnly, access, user, checkAccess } = useAuth();
   const week = mondayOf(todayLocal());
   const queue = useMemo(() => createQueue(window.localStorage), []);
   const [data, setData] = useState(() => loadSnapshot(window.localStorage, week)?.data ?? null);
@@ -47,7 +47,7 @@ export default function Checklist() {
 
   const load = useCallback(async () => {
     try {
-      const d = await get(`/shopping-list?week=${week}`);
+      const d = await get('/shopping-list');
       saveSnapshot(window.localStorage, week, d);
       setData(d); setSavedAt(Date.now()); setFail(null); setError('');
     } catch (e) {
@@ -80,15 +80,17 @@ export default function Checklist() {
     return () => clearInterval(t);
   }, [pending.length, sync]);
 
-  // Só compras: o que é encomenda a fornecedor não aparece aqui
+  // Só compras: o que é encomenda a fornecedor não aparece aqui (a não ser que o gerente o tenha pedido)
   const lines = useMemo(() => (data ? [
     ...data.items.map((i) => ({ ...i, key: i.product_id })),
     ...(data.restock || []).map((i) => ({ ...i, key: i.product_id, restock: true })),
-  ].filter((l) => l.supplier_kind !== 'encomenda') : []), [data]);
+  ].filter((l) => l.supplier_kind !== 'encomenda' || l.request) : []), [data]);
   const queued = new Set(pending.map((o) => o.product_id));
   const marked = lines.filter((l) => marks[l.key] && !queued.has(l.key));
 
-  const toggle = (l) => setMarks((m) => {
+  // Ao marcar: confirma logo que o acesso deste telemóvel continua válido (se foi terminado, a checklist fecha)
+  const toggle = (l) => { if (checklistOnly) checkAccess({ force: true }); setMarksFor(l); };
+  const setMarksFor = (l) => setMarks((m) => {
     const n = { ...m };
     if (n[l.key]) delete n[l.key];
     else {
@@ -171,12 +173,12 @@ export default function Checklist() {
 
   return (
     <>
-      <PageHead title="Checklist de compras">
-        {pending.length > 0 && <button className="btn" onClick={sync}>Sincronizar agora</button>}
-      </PageHead>
+      <PageHead title="Checklist de compras" />
       {failText && <Alert kind="info">{failText}</Alert>}
-      {pending.length > 0 && <Alert kind="info">{pending.length} compra(s) por sincronizar</Alert>}
-      {savedAt && <p className="muted small-text">Lista atualizada às {hhmm(savedAt)}</p>}
+      <Toolbar actions={pending.length > 0 && <button className="btn" onClick={sync}>Sincronizar agora</button>}>
+        {pending.length > 0 && <strong>{pending.length} compra(s) por sincronizar</strong>}
+        {savedAt && <span className="muted small-text">Lista atualizada às {hhmm(savedAt)}</span>}
+      </Toolbar>
       <Notice kind="success">{msg}</Notice>
       <Alert>{error}</Alert>
 
@@ -227,7 +229,7 @@ export default function Checklist() {
                 <label className="check-main">
                   <input type="checkbox" checked={!!m || inQueue} disabled={inQueue || !can('stock:write')} onChange={() => toggle(l)} aria-label={`Comprado: ${l.name}`} />
                   <span className="check-name">{l.name}</span>
-                  <span className="muted">{inQueue || l.to_buy == null ? '' : fmtQty(l.to_buy, l.unit)}</span>
+                  <span className="muted">{inQueue ? '' : l.to_buy == null ? 'perguntar ao gerente' : fmtQty(l.to_buy, l.unit)}</span>
                   {l.restock && <Badge kind="orange">{l.level === 'acabou' ? 'Acabou' : 'Pouco'}</Badge>}
                   {inQueue && <Badge kind="blue">Na fila</Badge>}
                 </label>
