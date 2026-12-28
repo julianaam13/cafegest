@@ -121,34 +121,36 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 
 ## Compras, encomendas e preços
 
-- **Fornecedores têm um tipo**: *Encomenda* (o gerente encomenda: Talho, Pastelaria, Padaria, Bebidas) ou *Compra* (vai-se à loja: Supermercado). Produtos sem fornecedor contam como compra.
-- **Compras e Encomendas** (menu, por cima da Checklist), com dois separadores:
-  - **Compras**: a lista do supermercado (vai para a Checklist). *Descarregar PDF* e *Copiar como texto* no topo. O gerente pode **Pedir compra**: aparece com a nota "Pedido pelo gerente", compra-se mesmo que haja stock e, se o produto já estiver na lista, fica uma só linha (a do pedido).
-  - **Encomendas** (só o gerente): por fazer ao fornecedor, a aguardar, **Falta encomendar** (calculado, agrupado por fornecedor, com quantidade editável e *Encomendar a …*) e histórico. No topo, uma linha "Faltam encomendar N produtos" quando há. O supermercado não aparece em "Nova encomenda" (a API recusa).
-- **Quanto comprar / encomendar** = o que o plano da semana precisa + **mínimo extra** do produto − stock − o que já está encomendado. O mínimo extra é 1 na despensa e 0 na carne e no peixe (muda-se em cada produto). Já não há "quantidade habitual".
-- **Produtos por nível** (sal, salsa…): em "pouco"/"acabou" entram na lista **sem quantidade**: quem compra escreve quanto comprou (ou o gerente pede uma quantidade).
-- **Stock baixo** (Início) = urgente: o que **não chega para hoje e amanhã** segundo o plano (ou abaixo do mínimo, nos produtos que não estão no plano desses dias).
-- **Quantidades**: abaixo de 1 kg / 1 l mostram-se em g / ml (0,2 kg = 200 g). O stock e os custos continuam em kg / l.
-- **Prazo "dura N dias"** (bolos, pão): cada produto pode ter um prazo; conta desde a última entrada em stock. Passado o prazo aparece em Stock com "Passou o prazo". Produtos sem prazo nunca mostram nada.
+- **Fornecedores**: *por encomenda* (o gerente encomenda) ou *no supermercado* (vai-se à loja; aparece na checklist). Os de encomenda entregam **uma vez por semana** (o fornecedor passa à sexta e entrega à segunda) ou **todos os dias** (pão, bolos, salgados, fruta). Produtos sem fornecedor contam como supermercado.
+- **Às 9h** de cada dia sai do stock o que o plano desse dia usa (as doses planeadas, vendam-se ou não). Se o servidor estiver desligado às 9h, sai quando voltar a ligar. Os movimentos ficam como "Plano de dd/mm".
+- **Lista de compras** (supermercado) = o que o plano ainda gasta **de hoje até ao fim da semana** − stock − o que já está encomendado. Ao sábado à tarde e ao domingo vai até ao próximo dia com plano. Não há mínimos.
+- **Produtos por nível** (sal, salsa…): em "pouco"/"acabou" entram na lista sem quantidade. O stock vê "perguntar ao gerente"; o gerente escreve quanto e fica um pedido.
+- **Pedido do gerente**: compra-se mesmo que haja stock (uma só linha por produto; menu ⋯ para mudar ou tirar). Também serve para um produto de encomenda que acabou a meio da semana: vai-se buscar ao supermercado.
+- **Encomendas** (gerente), num só sítio:
+  - **Por encomendar**, por fornecedor: as encomendas criadas à mão e as **sugestões** da app — produtos do plano até ao fim da semana seguinte; bebidas, gelados, chocolates e afins pelas **vendas das últimas 4 semanas**, arredondadas a embalagens inteiras (grade/pack/caixa). O ⓘ explica de onde vem cada número. *Já encomendei a …* passa tudo para "A chegar".
+  - **A chegar**: encomendas feitas e as **entregas diárias** de hoje (quantidade combinada, editável; *Chegou* / *Chegou tudo*).
+  - O stock conta unidades; as encomendas mostram também as embalagens (ex.: 480 un = 20 grades).
+- **Stock baixo** (Início) = urgente: o que não chega para hoje e amanhã segundo o plano (a contar com o que já vem a caminho), bebidas e afins com menos de 2 dias de vendas, e produtos por nível em "pouco"/"acabou". As entregas diárias não contam (chegam todos os dias).
+- **Quantidades**: tudo o que se pesa está em kg / g / l (alface, couve, pão…); bebidas, bolos e chocolates à unidade. Abaixo de 1 kg / 1 l mostram-se em g / ml.
 - **Preços fora do normal** (checklist e receção de encomendas), comparados com o **último preço** pago (ou o custo médio, se ainda não há preços):
   - **recusado** (corrigir): 100 € ou mais por unidade, ou 3 vezes o último preço, ou um terço ou menos;
   - **pede confirmação** (*Está certo* / *Corrigir*): mais de 50% acima do último preço, metade ou menos, ou total da linha de 500 € ou mais;
-  - quando confirmado, **entra sempre no stock e no custo médio**; recusado ou por confirmar, não entra nada.
-  Exemplo de mensagem: "Fiambre (bloco): 800,00 € por kg é demasiado alto. Corrija o valor que pagou." Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). Se houve um engano, corrige-se em Stock → ⋯ → Corrigir último preço (o custo médio recalcula-se); o gestor de stock pode nos produtos de compra.
-- **Início**: no máximo 5 linhas por cartão (*Ver todos*). Gerente, em 3 colunas: **Hoje** (com os ingredientes de cada prato) | **Ajustar doses** | **Stock baixo → Por encomendar → A chegar**. Gestor de stock: **Compras por fazer | Stock baixo | Hoje**, com a mesma altura.
-- **Receitas**: a lista mostra nome · custo por dose · preço · margem (pratos do dia: 6 €). Ao abrir, as quantidades aparecem para as **doses do plano** (o próximo dia em que o prato é servido); mudar as doses mostra a diferença e o gerente pode **Mudar o plano** para essas doses (no próximo dia ou noutro; se o dia já tem o prato: *Substituir* ou *Manter*). Pôr uma receita num dia faz-se aqui ou no Planeamento (o formulário de receita já não tem "Servir em" nem modo de preparação). No plano já não há "Somar".
-- **Plano da semana em agenda**: abre só para ver (7 colunas no computador; no telemóvel um dia de cada vez, com Seg…Dom e hoje escolhido). Cada dia tem **Pratos / Sopas / Todos os dias** (o tipo escolhe-se na receita). *Editar plano* abre os campos.
-- **Notificações**: as mensagens de sucesso aparecem no canto e desaparecem sozinhas (~5 s); os erros ficam até se fecharem.
-- **Dados de demonstração**: catálogo de um café (refrigerantes, águas, cervejas, pastelaria, salgados, lanches, gelados Olá, chocolates, batata frita de pacote, pão e broas; fornecedores por marca, a confirmar), feitos no café sem stock (tosta mista, torrada, sandes mista: só vendas), 60 dias de vendas com o recebido de cada dia, e receitas e plano semanal do "Plano Semanal" do café (com as 8 semanas anteriores). Segunda-feira usa as quantidades do PDF convertidas em doses; terça a sábado são estimativas marcadas "rever". Acompanhamentos de todos os dias: arroz branco (2 kg), batata frita (2 pacotes, ~2,5 kg) e salada (estimativa, rever). Os panados não são acompanhamento: são um prato feito todos os dias (12 doses, ~3 kg), por isso aparecem em Pratos. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
+  - quando confirmado, **entra sempre no stock e no custo médio**; recusado ou por confirmar, não entra nada. Na receção de encomendas o aviso aparece dentro da janela, junto ao botão.
+  Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). Um engano corrige-se em Stock → ⋯ → Corrigir último preço.
+- **Vendas** (ligadas ao stock): *Recebido* (o que entrou no stock nesse dia) e *Disponível* (o que há) são automáticos; *Vendidos* e *Dispensados* (o que se deitou fora; só nos produtos de entrega diária) saem do stock ao guardar cada linha. Os **artigos feitos no café** (tosta mista, torrada, sandes) não têm stock: cada venda gasta os ingredientes (ex.: tosta mista = 2 fatias de pão de forma, fiambre, queijo, manteiga).
+- **Início**: Gerente — **Hoje** (a toda a altura) | **Ajustar doses** | **Stock baixo** e, por baixo, um bloco **Por encomendar | A chegar**. Gestor de stock — **Hoje | Stock baixo | Compras por fazer**. Os blocos têm a mesma altura e *Ver todos* quando não cabe.
+- **Receitas**: nome · custo por dose · preço · margem (prato do dia: 6 €, com sopa incluída; sopa sozinha: 1,50 €). Os acompanhamentos de todos os dias (arroz, batata frita, salada) têm a **quantidade gasta por dia**, sem doses. Editar uma receita que não está no plano guarda logo (não pergunta a partir de quando).
+- **Plano da semana em agenda** (Pratos / Sopas / Todos os dias). *Editar plano* abre os campos.
+- **Dados de demonstração**: catálogo de um café com fornecedores por marca (simulados), bebidas com o tamanho no nome (ex.: "Super Bock 33 cl", grade de 24, ~20 grades por semana), fruta, épocas festivas da pastelaria (bolo-rei, bolo-rei de chocolate, torta de noz, pão de ló, bolo de bolacha…), 60 dias de vendas e o plano semanal do café. Acompanhamentos por dia: arroz 2 kg, batata frita 3 kg, salada 1 kg de alface + 1 kg de tomate + 0,3 kg de cebola; panados (prato do dia alternativo) ~2 kg por dia. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
 
 ## O que o protótipo faz (percurso de demonstração)
 
 1. **Iniciar sessão** — permissões por perfil.
-2. **Stock** — produtos, entradas/saídas/perdas, mínimos com alerta, prazo "dura N dias" (bolos, pão) contado desde a última entrega, histórico de movimentos.
+2. **Stock** — produtos, entradas/saídas/perdas, stock baixo pelo plano e pelas vendas, embalagens e entregas diárias, histórico de movimentos.
 3. **Planeamento e Receitas** — receitas com ingredientes (para as doses do plano), plano semanal em agenda.
-4. **Compras e Encomendas** — lista de compras automática do supermercado (com pedidos do gerente) e encomendas: o que falta encomendar calcula-se sozinho; marca-se "encomendado" / "chegou" (o stock atualiza-se).
-5. **Vendas** — registo diário de vendidos e sobras; **estatísticas** em 4 separadores: Vendas (mais/menos vendidos, esgotam, sobram, evolução), Lucro por prato, Pratos vendidos (por dia servido e por semana) e Custos (consumo por semana e custo médio, com pesquisa). Vendas tem pesquisa e filtro por categoria; se o vendido + sobras passar o que havia, o Recebido fica a laranja ("falta o recebido?").
-6. **Épocas festivas** — um cartão por produto (ex.: "Ano Novo 2027 — Bolo-rei: encomendar 7, +1 que em 2025") com o histórico numa linha e o porquê no (i); marcar e **Criar encomendas** cria-as pendentes.
+4. **Compras e Encomendas** — lista de compras automática do supermercado (de hoje até ao fim da semana, com pedidos do gerente) e encomendas: sugestões calculadas (plano e vendas), "Já encomendei", "Chegou" e entregas diárias (o stock atualiza-se).
+5. **Vendas** — registo diário ligado ao stock (vendidos e dispensados saem do stock, com *Guardar* por linha); **estatísticas** em 3 separadores: Vendas (mais/menos vendidos, esgotam, dispensam-se, evolução), Pratos (vendidos e lucro, com pesquisa) e Custos (consumo por semana, custo médio e gasto por fornecedor, com pesquisa).
+6. **Épocas festivas** — um cartão por produto (com fornecedor) e o histórico numa linha, o porquê no ⓘ; *Novo produto* (fica também no stock); marcar e **Criar encomendas** cria-as; os já encomendados ficam a cinzento. As sobras calculam-se (comprado − vendido).
 7. **Administração** (gerente) — contas (repor palavra-passe, desbloquear) e registo de auditoria.
 8. **Assistente** — guia passo a passo (receitas e plano, produtos, encomendas, resumo do dia), sem IA.
 9. Extras: fornecedores, lista de compras em PDF e texto para WhatsApp, pesquisa na checklist, stock por nível (sal, açúcar…), ecrãs adaptados ao telemóvel, modo escuro automático.
@@ -157,7 +159,7 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 
 ```bash
 cd backend && npm install
-npm test                                              # 71 testes: regras de negócio, validação, API, permissões, falha da BD
+npm test                                              # 113 testes: regras de negócio, validação, API, permissões, falha da BD
 E2E_URL=http://localhost:8080/api npm run test:e2e    # 12 testes contra a aplicação REAL (com o Docker a correr)
 ./scripts/teste-falha-bd.sh                           # para o MySQL, observa a reação e a recuperação
 ./scripts/teste-backup-restore.sh                     # cópia -> perda de dados simulada -> restauro

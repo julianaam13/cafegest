@@ -27,7 +27,7 @@
 - **Sugestão sazonal:** usa média ponderada das vendas dos últimos 3 anos + margem (5 % ou 15 % se esgotou). Se as vendas
   **estão a subir todos os anos** a média ponderada fica atrás da tendência (ex.: Sonhos 70→80→85 sugere 85). É um
   apoio à decisão do gerente, não uma previsão.
-- A lista de compras assume **stock mínimo** como reserva e não considera o que já está encomendado e a caminho.
+- **Sem mínimos nem validades:** a lista de compras e as sugestões contam o plano (de hoje até ao fim da semana; nas encomendas, até ao fim da semana seguinte) e, nas bebidas e afins, as vendas das últimas 4 semanas. O plano sai do stock às 9h pelas doses planeadas, por isso o stock só bate certo se as diferenças (o que se gastou a mais ou a menos) forem acertadas no Stock.
 - Receitas em **doses**; não há conversões de unidades (kg ↔ g).
 
 ## Funcionalidades extra ainda por fazer (pelo seu documento)
@@ -37,8 +37,8 @@ tarefas e calendário · contagem de inventário guiada · notificações por em
 offline no telemóvel · vários estabelecimentos. A arquitetura (rotas por módulo, `permissions.js`, tabelas independentes)
 permite acrescentá-las módulo a módulo.
 - **Offline limitado à checklist:** abre sem rede só se a aplicação já estava aberta/instalada e o endereço é HTTPS de confiança. Com a *checklist sem login neste telemóvel* (só o gestor de stock) abre mesmo depois de fechar a app; sem isso, a sessão tem de existir antes de ficar sem rede. Não há sincronização offline das restantes páginas.
-- **Checklist sem login:** quem tiver o telemóvel desbloqueado vê a lista e regista compras até o gerente terminar o acesso (ou 30 dias). O gerente só vê o efeito de "terminar" quando o telemóvel volta a contactar o servidor.
+- **Checklist sem login:** quem tiver o telemóvel desbloqueado vê a lista e regista compras até o gerente terminar o acesso (ou 30 dias). Com rede, o telemóvel confirma o acesso a cada 30 s, ao voltar à app e ao marcar um produto; sem rede, só quando voltar a ligar.
 - **Fornecedores de demonstração por marca** (Coca-Cola, Sumol+Compal, Super Bock, Luso, Olá, Ferrero, Mars, Nestlé, Matutano, Pringles, Salgados, Lanches): são estimativas, tal como os preços e as quantidades.
-- **Pendentes de confirmar com o café:** cerveja à pressão (finos: barril, quantos finos, como se regista), filetes/iscas, cortes de carne, frango, amêijoas, tostas/sandes, prato do dia com ou sem sopa, sabores de Compal, unidades de encomenda (alheira, cerveja), mínimos, composição da salada (hoje é uma estimativa "rever") e tamanhos das embalagens.
+- **Dados simulados:** fornecedores, horários, preços, tamanhos das caixas (exceto a Super Bock, grade de 24) e as quantidades das receitas de terça a sábado (marcadas "rever").
 - **Acesso de fora pelo Tailscale:** cada telemóvel precisa da app Tailscale instalada e ligada. Sem Internet no telemóvel, só se vê a lista guardada e as compras sincronizam depois. Não foi testado aqui com uma conta Tailscale real (só a aplicação, em localhost).
 - **A fila offline usa `localStorage`** (produto, quantidade e preço; sem palavras-passe). O token da checklist sem login também fica em `localStorage` (só dá acesso à checklist e é revogável).

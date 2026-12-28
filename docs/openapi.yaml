@@ -82,11 +82,12 @@ paths:
   /alerts:
     get:
       tags: [Compras]
-      summary: Stock baixo (o que não chega para hoje e amanhã), prazo ultrapassado e "por encomendar" calculado
+      summary: Stock baixo, lista de compras, por encomendar e a chegar (para o Início)
       description: >-
-        low = urgente (plano de hoje e amanhã, ou abaixo do mínimo); to_order = grupos por fornecedor de encomenda
-        (plano da semana + mínimo - stock - já encomendado); pending_count = encomendas criadas e ainda não feitas;
-        para o gestor de stock só produtos de compra e sem encomendas.
+        low = urgente (plano de hoje e amanhã a contar com o que vem a caminho, menos de 2 dias de vendas, ou por nível);
+        to_order = sugestões por fornecedor de entrega semanal (plano até ao fim da semana seguinte; balcão pelas vendas);
+        pending = encomendas criadas à mão; arriving = encomendas feitas; daily = entregas diárias de hoje por confirmar.
+        Para o gestor de stock só produtos de compra e sem encomendas.
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: OK }
@@ -94,14 +95,11 @@ paths:
   /shopping-list:
     get:
       tags: [Compras]
-      summary: Lista de compras da semana (o que falta, já descontando encomendas em curso)
+      summary: Lista de compras de hoje até ao fim da semana (o que falta, já descontando encomendas em curso)
+      description: >-
+        Conta o plano a partir de hoje (ou de amanhã, se o plano de hoje já saiu do stock às 9h) até domingo;
+        ao fim de semana, até ao próximo dia com plano.
       security: [{ bearerAuth: [] }]
-      parameters:
-        - name: week
-          in: query
-          required: true
-          description: Data da segunda-feira da semana (AAAA-MM-DD)
-          schema: { type: string, format: date }
       responses:
         '200':
           description: Itens a comprar, produtos já encomendados e produtos a repor (por nível)
@@ -110,12 +108,13 @@ paths:
               schema:
                 type: object
                 properties:
+                  start: { type: string, format: date }
+                  end: { type: string, format: date }
                   has_plan: { type: boolean }
                   items: { type: array, items: { $ref: '#/components/schemas/ShoppingItem' } }
                   covered: { type: array, items: { type: object } }
-                  restock: { type: array, items: { type: object }, description: 'Por nível (pouco/acabou): to_buy null, quem compra escreve' }
-                  to_order: { type: array, items: { type: object }, description: 'Falta encomendar, agrupado por fornecedor' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+                  restock: { type: array, items: { type: object }, description: 'Por nível (pouco/acabou): to_buy null, pergunta-se ao gerente' }
+                  to_order: { type: array, items: { type: object }, description: 'Sugestões de encomenda por fornecedor (só para o gerente)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /shopping-requests:
     post:
@@ -453,7 +452,8 @@ components:
         to_buy: { type: number }
         supplier_name: { type: string, nullable: true }
         supplier_kind: { type: string, enum: [encomenda, compra], description: "encomenda = o gerente encomenda ao fornecedor; compra = vai-se à loja (checklist)" }
-        no_order_qty: { type: boolean, description: O gerente ainda não definiu a quantidade habitual }
+        reason: { type: string, enum: [plano, pedido], description: 'plano = o plano precisa; pedido = pedido do gerente' }
+        days: { type: array, items: { type: object }, description: 'Dias e pratos que precisam do produto (para o ⓘ)' }
     Purchase:
       type: object
       required: [op_id, product_id, qty]

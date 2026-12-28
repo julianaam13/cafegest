@@ -104,3 +104,24 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 | Vendas: vendido + sobras > disponível | limite | Recebido a laranja + uma linha de aviso | E2E |
 | Abrir a app com o servidor sem responder (Tailscale sem Internet) | falha | a checklist aparece logo com a lista guardada (pedidos com limite de 10 s; páginas 4 s) | E2E |
 | Acesso do telemóvel terminado | segurança | aviso "foi terminado" (não "sessão expirou") | E2E (`fase3`) |
+
+
+## Ronda 6: sem mínimos nem validades, plano às 9h, encomendas num só sítio, vendas ligadas ao stock
+
+| Caso | Tipo | Esperado | Onde está a evidência |
+|---|---|---|---|
+| Lista de compras de hoje até ao fim da semana; depois das 9h conta a partir de amanhã | normal | dias que já passaram não contam | `backend/test/shopping.test.js` |
+| Sábado à tarde / domingo | limite | vai até ao próximo dia com plano (segunda) | `shopping.test.js` |
+| Às 9h sai do stock o plano do dia; nunca fica negativo; só uma vez por dia | normal / limite | saídas "Plano de dd/mm" | `backend/test/consumption.test.js` |
+| Servidor desligado às 9h | falha | ao ligar, faz os dias em falta | `consumption.test.js` |
+| Sugestões de encomenda: plano até ao fim da semana seguinte; balcão pelas vendas, em embalagens inteiras | normal | quantidades certas (ex.: 30 grades) | `logic.test.js`, `shopping.test.js` |
+| Stock baixo: plano hoje/amanhã (a contar com o que vem a caminho), < 2 dias de vendas, por nível | normal | entregas diárias não contam | `logic.test.js` |
+| Pedido do gerente de um produto de encomenda | normal | vai para a checklist (supermercado) | `shopping.test.js`, `purchases.js` |
+| "Já encomendei" / "Chegou" / "Chegou tudo" (entrega diária) | normal | estados e stock certos; entrega diária só uma vez por dia | E2E `fase6`, `consumption.test.js` |
+| Chegou com preço absurdo | limite | erro dentro da janela, nada entra no stock | E2E `fase6` |
+| Vendas: vendidos e dispensados saem do stock; corrigir só desconta a diferença | normal | stock certo | `api.test.js`, E2E `fase6` |
+| Dispensados num produto que não é de entrega diária | limite | 400 | `api.test.js` |
+| Tosta mista vendida | normal | sai 0,07 kg de pão de forma (e fiambre, queijo, manteiga) | E2E `fase6` |
+| Épocas: sobras calculadas; vendido > comprado | limite | sobras = comprado − vendido; 400 | `api.test.js` |
+| Épocas: novo produto e encomendado | normal | fica no stock a 0; cartão a cinzento | E2E `fase6` |
+| Checklist aberta e acesso terminado | segurança | ao marcar, bloqueia e volta ao início de sessão | E2E `fase6` |
