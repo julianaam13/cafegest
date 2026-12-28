@@ -13,11 +13,9 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
     const product_name = v.str(b.product_name, 'produto', { max: 100 });
     const bought = v.integer(b.bought, 'comprado', { min: 0, max: 100000 });
     const sold = v.integer(b.sold, 'vendido', { min: 0, max: 100000 });
-    const leftover = v.integer(b.leftover, 'sobras', { min: 0, max: 100000 });
-    if (sold + leftover > bought) {
-      throw new HttpError(400, `Vendido (${sold}) + sobras (${leftover}) não pode ser maior que o comprado (${bought})`);
-    }
-    return { season, year, product_name, bought, sold, leftover };
+    if (sold > bought) throw new HttpError(400, `Vendido (${sold}) não pode ser maior que o comprado (${bought})`);
+    // As sobras são calculadas: comprado - vendido
+    return { season, year, product_name, bought, sold, leftover: bought - sold };
   }
 
   r.get('/seasonal', requirePerm('seasonal:read'), ah(async (req, res) => {
@@ -34,7 +32,7 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
   }));
 
   r.get('/seasonal/seasons', requirePerm('seasonal:read'), ah(async (req, res) => {
-    const rows = await db.query('SELECT DISTINCT season FROM seasonal_records ORDER BY season');
+    const rows = await db.query('SELECT season FROM seasonal_records UNION SELECT season FROM seasonal_products ORDER BY season');
     res.json(rows.map((x) => x.season));
   }));
 
@@ -42,10 +40,48 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
   r.get('/seasonal/products', requirePerm('seasonal:read'), ah(async (req, res) => {
     const season = req.query.season ? String(req.query.season).slice(0, 40) : null;
     const rows = await db.query(
-      `SELECT DISTINCT product_name FROM seasonal_records ${season ? 'WHERE season = ?' : ''} ORDER BY product_name`,
-      season ? [season] : [],
+      `SELECT product_name AS name FROM seasonal_records ${season ? 'WHERE season = ?' : ''}
+       UNION SELECT p.name FROM seasonal_products sp JOIN products p ON p.id = sp.product_id ${season ? 'WHERE sp.season = ?' : ''}
+       ORDER BY name`,
+      season ? [season, season] : [],
     );
-    res.json(rows.map((x) => x.product_name));
+    res.json(rows.map((x) => x.name));
+  }));
+
+  // Novo produto festivo: fica na época e também no stock (a 0), com o fornecedor, para se poder encomendar
+  r.post('/seasonal/products', requirePerm('seasonal:write'), ah(async (req, res) => {
+    const season = v.str(req.body?.season, 'época', { max: 40 });
+    const name = v.str(req.body?.name, 'nome', { max: 100 });
+    const supplierId = v.id(req.body?.supplier_id, 'fornecedor');
+    const productId = await db.tx(async (q) => {
+      const sup = await q('SELECT kind FROM suppliers WHERE id = ?', [supplierId]);
+      if (!sup.length) throw new HttpError(400, 'Fornecedor não encontrado');
+      const ex = await q('SELECT id FROM products WHERE name = ?', [name]);
+      const id = ex.length ? ex[0].id
+        : (await q("INSERT INTO products (name, category, unit, qty, supplier_id, track_mode) VALUES (?, 'Épocas festivas', 'un', 0, ?, 'quantidade')", [name, supplierId])).insertId;
+      if (ex.length) await q('UPDATE products SET supplier_id = ? WHERE id = ?', [supplierId, id]);
+      await q('INSERT IGNORE INTO seasonal_products (season, product_id) VALUES (?, ?)', [season, id]);
+      return id;
+    });
+    await audit(req, 'criar_produto_sazonal', 'product', productId, `${season}: ${name}`);
+    res.status(201).json({ product_id: productId });
+  }));
+
+  // Editar um produto festivo: nome e fornecedor (muda também no stock e no histórico)
+  r.put('/seasonal/products/:id', requirePerm('seasonal:write'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const name = v.str(req.body?.name, 'nome', { max: 100 });
+    const supplierId = v.id(req.body?.supplier_id, 'fornecedor');
+    await db.tx(async (q) => {
+      const cur = await q('SELECT name FROM products WHERE id = ?', [id]);
+      if (!cur.length) throw notFound('Produto não encontrado');
+      const clash = await q('SELECT id FROM products WHERE name = ? AND id <> ?', [name, id]);
+      if (clash.length) throw new HttpError(409, `Já existe um produto chamado ${name}`);
+      await q('UPDATE products SET name = ?, supplier_id = ? WHERE id = ?', [name, supplierId, id]);
+      await q('UPDATE seasonal_records SET product_name = ? WHERE product_name = ?', [name, cur[0].name]);
+    });
+    await audit(req, 'editar_produto_sazonal', 'product', id, name);
+    res.json({ ok: true });
   }));
 
   r.post('/seasonal', requirePerm('seasonal:write'), ah(async (req, res) => {
@@ -86,19 +122,42 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
       [season],
     );
     const maxYear = rows.reduce((m, x) => Math.max(m, Number(x.year)), 0);
+    // (a lista de produtos vem do histórico e dos produtos da época)
     // Ano a preparar: a próxima vez que a época acontece (o Ano Novo de dezembro já é o do ano seguinte)
     const now = new Date();
     const upcoming = now.getFullYear() + (season === 'Ano Novo' && now.getMonth() === 11 ? 1 : 0);
     const targetYear = req.query.target_year ? v.integer(req.query.target_year, 'ano alvo', { min: 2000, max: 2100 }) : Math.max((maxYear || 0) + 1, upcoming);
 
     const byProduct = new Map();
+    // Produtos da época (mesmo sem histórico), com o produto do stock e o fornecedor
+    const listed = await db.query(
+      `SELECT p.id, p.name, p.supplier_id, s.name AS supplier_name FROM seasonal_products sp
+         JOIN products p ON p.id = sp.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE sp.season = ? ORDER BY p.name`,
+      [season],
+    );
+    for (const p of listed) byProduct.set(p.name, []);
     for (const x of rows) {
       if (!byProduct.has(x.product_name)) byProduct.set(x.product_name, []);
       byProduct.get(x.product_name).push({ year: Number(x.year), bought: Number(x.bought), sold: Number(x.sold), leftover: Number(x.leftover) });
     }
+    const stock = await db.query(
+      `SELECT p.id, p.name, p.supplier_id, s.name AS supplier_name FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.name IN (${[...byProduct.keys()].map(() => '?').join(', ') || 'NULL'})`,
+      [...byProduct.keys()],
+    );
+    const stockBy = new Map(stock.map((p) => [p.name, p]));
+    // Já encomendado para esta época (encomenda com a nota "<época> <ano>"): o cartão fica a cinzento
+    const ordered = await db.query(
+      "SELECT product_id, item_name, MIN(created_at) AS at FROM orders WHERE note = ? AND status <> 'cancelado' GROUP BY product_id, item_name",
+      [`${season} ${targetYear}`],
+    );
 
     const products = [...byProduct.entries()].map(([product_name, history]) => ({
       product_name,
+      product_id: stockBy.get(product_name)?.id ?? null,
+      supplier_id: stockBy.get(product_name)?.supplier_id ?? null,
+      supplier_name: stockBy.get(product_name)?.supplier_name ?? null,
+      ordered_at: ordered.find((o) => o.product_id === stockBy.get(product_name)?.id || o.item_name === product_name)?.at ?? null,
       // só os 3 anos mais recentes (chega para decidir)
       history: [...history].sort((a, b) => b.year - a.year).slice(0, 3).map((h) => ({ ...h, waste_rate: h.bought ? Math.round((h.leftover / h.bought) * 1000) / 10 : 0 })),
       suggestion: suggestSeasonalOrder(history, targetYear),

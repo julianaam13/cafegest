@@ -3,6 +3,7 @@ import { ah, todayStr } from '../lib/http.js';
 import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/errors.js';
 import { summarizeProductStats } from '../lib/logic.js';
+import { applyStockMovement } from '../lib/stock.js';
 
 // Expressões fixas (lista branca) para agrupar por período -> nunca vêm do utilizador
 const BUCKETS = {
@@ -14,29 +15,43 @@ const BUCKETS = {
 export default function salesRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
 
-  // Produtos de venda com os valores já registados num dia, as sobras do dia anterior
-  // e o que chegou nesse dia segundo as encomendas ("Chegou"), para pré-preencher o "Recebido".
+  // Produtos de venda de um dia: disponível (o que há em stock), recebido (o que entrou no stock nesse dia),
+  // vendidos e dispensados já registados. Os dispensados só existem nos produtos de entrega diária (bolos, pão...).
   r.get('/sales', requirePerm('sales:read'), ah(async (req, res) => {
     const date = v.date(req.query.date || todayStr(config.timezone), 'data');
     const rows = await db.query(
-      `SELECT p.id AS product_id, p.name, p.unit, p.category, p.track_mode, s.qty_sold, s.qty_leftover, s.qty_received,
-              prev.qty_leftover AS prev_leftover
+      `SELECT p.id AS product_id, p.name, p.unit, p.category, p.track_mode, p.qty AS stock, p.sale_price,
+              (sp.delivery_mode = 'diario') AS can_dispense, s.qty_sold, s.qty_leftover
          FROM products p
+         LEFT JOIN suppliers sp ON sp.id = p.supplier_id
          LEFT JOIN sales s ON s.product_id = p.id AND s.sale_date = ?
-         LEFT JOIN sales prev ON prev.product_id = p.id AND prev.sale_date = DATE_SUB(?, INTERVAL 1 DAY)
         WHERE p.for_sale = 1 ORDER BY p.name`,
-      [date, date],
-    );
-    const arrived = await db.query(
-      `SELECT product_id, SUM(qty) AS qty FROM orders
-        WHERE status = 'recebido' AND product_id IS NOT NULL AND DATE(updated_at) = ? GROUP BY product_id`,
       [date],
     );
-    const arrivedBy = new Map(arrived.map((a) => [a.product_id, Math.round(Number(a.qty))]));
-    res.json({ date, rows: rows.map((x) => ({ ...x, arrived_qty: arrivedBy.get(x.product_id) ?? null })) });
+    const received = await db.query(
+      `SELECT product_id, SUM(qty) AS qty FROM stock_movements
+        WHERE type = 'entrada' AND DATE(created_at) = ? AND (note IS NULL OR note NOT LIKE 'Stock inicial%') GROUP BY product_id`,
+      [date],
+    );
+    const recBy = new Map(received.map((x) => [x.product_id, Number(x.qty)]));
+    res.json({
+      date,
+      rows: rows.map((x) => ({
+        product_id: x.product_id, name: x.name, unit: x.unit, category: x.category,
+        made: x.track_mode === 'sem_stock',
+        available: x.track_mode === 'sem_stock' ? null : Number(x.stock),
+        received: x.track_mode === 'sem_stock' ? null : (recBy.get(x.product_id) ?? 0),
+        sale_price: x.sale_price == null ? null : Number(x.sale_price),
+        can_dispense: Number(x.can_dispense) === 1,
+        qty_sold: x.qty_sold == null ? null : Number(x.qty_sold),
+        qty_leftover: x.qty_leftover == null ? null : Number(x.qty_leftover),
+      })),
+    });
   }));
 
-  // Regista (ou atualiza) as vendas e sobras de vários produtos num dia
+  // Regista (ou corrige) os vendidos e os dispensados de um ou mais produtos num dia.
+  // Só a diferença para o que já estava registado sai do stock (ou volta, se diminuir).
+  // Nos artigos feitos no café (tosta mista...) saem os ingredientes de cada unidade vendida.
   r.post('/sales/bulk', requirePerm('sales:write'), ah(async (req, res) => {
     const date = v.date(req.body?.sale_date, 'data');
     if (date > todayStr(config.timezone)) throw new HttpError(400, 'Não é possível registar vendas de uma data futura');
@@ -46,22 +61,49 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
 
     const rows = raw.map((x, i) => ({
       product_id: v.id(x?.product_id, `linha ${i + 1}: produto`),
-      qty_sold: v.integer(x?.qty_sold, `linha ${i + 1}: vendidos`, { min: 0, max: 100000 }),
-      qty_leftover: v.integer(x?.qty_leftover ?? 0, `linha ${i + 1}: sobras`, { min: 0, max: 100000 }),
-      qty_received: x?.qty_received === undefined || x?.qty_received === null || x?.qty_received === ''
-        ? null : v.integer(x.qty_received, `linha ${i + 1}: recebido`, { min: 0, max: 100000 }),
+      qty_sold: v.integer(x?.qty_sold ?? 0, `linha ${i + 1}: vendidos`, { min: 0, max: 100000 }),
+      qty_leftover: v.integer(x?.qty_leftover ?? 0, `linha ${i + 1}: dispensados`, { min: 0, max: 100000 }),
     }));
+    const label = `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 
     await db.tx(async (q) => {
       for (const x of rows) {
+        const prod = await q(
+          `SELECT p.name, p.unit, p.track_mode, p.for_sale, sp.delivery_mode FROM products p LEFT JOIN suppliers sp ON sp.id = p.supplier_id WHERE p.id = ?`,
+          [x.product_id],
+        );
+        if (!prod.length || Number(prod[0].for_sale) !== 1) throw new HttpError(400, 'Produto de venda não encontrado');
+        const p = prod[0];
+        if (x.qty_leftover > 0 && p.delivery_mode !== 'diario') throw new HttpError(400, `${p.name}: só os produtos de entrega diária têm dispensados`);
+        const old = await q('SELECT qty_sold, qty_leftover FROM sales WHERE product_id = ? AND sale_date = ? FOR UPDATE', [x.product_id, date]);
+        const dSold = x.qty_sold - Number(old[0]?.qty_sold || 0);
+        const dLeft = x.qty_leftover - Number(old[0]?.qty_leftover || 0);
+        const move = async (productId, type, qty, note) => {
+          if (qty === 0) return;
+          try {
+            await applyStockMovement(q, { productId, type: qty > 0 ? type : 'entrada', qty: Math.abs(qty), note, user: req.user });
+          } catch (err) {
+            if (err.status === 400) throw new HttpError(400, `${p.name}: ${err.message.replace('Stock insuficiente', 'não há stock suficiente')}. Registe primeiro o que entrou.`);
+            throw err;
+          }
+        };
+        if (p.track_mode === 'sem_stock') {
+          const comps = await q('SELECT component_id, qty FROM product_components WHERE product_id = ?', [x.product_id]);
+          for (const c of comps) {
+            await move(c.component_id, 'saida', Math.round(Number(c.qty) * dSold * 1000) / 1000, `${dSold > 0 ? 'Venda' : 'Correção de venda'}: ${p.name} (${label})`);
+          }
+        } else {
+          await move(x.product_id, 'saida', dSold, `${dSold > 0 ? 'Vendas' : 'Correção de vendas'} de ${label}`);
+          await move(x.product_id, 'perda', dLeft, `${dLeft > 0 ? 'Dispensados' : 'Correção de dispensados'} de ${label}`);
+        }
         await q(
-          `INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE qty_sold = VALUES(qty_sold), qty_leftover = VALUES(qty_leftover), qty_received = VALUES(qty_received)`,
-          [x.product_id, date, x.qty_sold, x.qty_leftover, x.qty_received],
+          `INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover) VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE qty_sold = VALUES(qty_sold), qty_leftover = VALUES(qty_leftover)`,
+          [x.product_id, date, x.qty_sold, x.qty_leftover],
         );
       }
     });
-    await audit(req, 'registar_vendas', 'sales', date, `${rows.length} produtos`);
+    await audit(req, 'registar_vendas', 'sales', date, rows.length === 1 ? `produto ${rows[0].product_id}: ${rows[0].qty_sold} vendidos, ${rows[0].qty_leftover} dispensados` : `${rows.length} produtos`);
     res.status(201).json({ ok: true, saved: rows.length });
   }));
 
@@ -74,8 +116,8 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
 
     const perProduct = await db.query(
       `SELECT p.id AS product_id, p.name, SUM(s.qty_sold) AS sold, SUM(s.qty_leftover) AS leftover,
-              COUNT(*) AS days, SUM(s.qty_leftover = 0) AS sellout_days
-         FROM sales s JOIN products p ON p.id = s.product_id
+              COUNT(*) AS days, SUM(s.qty_leftover = 0) AS sellout_days, MAX(sp.delivery_mode = 'diario') AS daily
+         FROM sales s JOIN products p ON p.id = s.product_id LEFT JOIN suppliers sp ON sp.id = p.supplier_id
         WHERE s.sale_date BETWEEN ? AND ?
         GROUP BY p.id, p.name`,
       [from, to],

@@ -5,10 +5,14 @@ import { startApp, tokenFor, HASH, PASSWORD, auditActions } from './helpers.js';
 // BD simulada com comportamento mínimo
 let userRow;
 let dbDown = false;
-const handler = (sql) => {
+const handler = (sql, params) => {
   if (dbDown) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
   if (/FROM users WHERE username = \?/.test(sql)) return userRow ? [userRow] : [];
   if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return [{ qty: 10 }];
+  // vendas: o produto 1 é de entrega diária (tem dispensados); o 2 não
+  if (/FROM products p LEFT JOIN suppliers sp ON sp.id = p.supplier_id WHERE p.id = \?/.test(sql)) {
+    return [{ name: params?.[0] === 2 ? 'Coca-Cola' : 'Pastel de nata', unit: 'un', track_mode: 'quantidade', for_sale: 1, delivery_mode: params?.[0] === 2 ? 'semanal' : 'diario' }];
+  }
   if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
   return [];
 };
@@ -171,12 +175,14 @@ test('vendas: data futura e sobras inválidas são recusadas', async () => {
   assert.equal(r3.status, 201);
 });
 
-test('sazonais: vendido + sobras não pode exceder o comprado', async () => {
-  const body = { season: 'Natal', year: 2025, product_name: 'Bolo-rei', bought: 10, sold: 9, leftover: 3 };
+test('sazonais: vendido não pode exceder o comprado; as sobras são calculadas', async () => {
+  const body = { season: 'Natal', year: 2025, product_name: 'Bolo-rei', bought: 10, sold: 11 };
   const r = await app.call('POST', '/seasonal', { token: ger(), body });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /não pode ser maior que o comprado/);
-  assert.equal((await app.call('POST', '/seasonal', { token: ger(), body: { ...body, sold: 8, leftover: 2 } })).status, 201);
+  assert.equal((await app.call('POST', '/seasonal', { token: ger(), body: { ...body, sold: 8, leftover: 99 } })).status, 201);
+  const ins = app.db.calls.filter((c) => c.sql.startsWith('INSERT INTO seasonal_records')).at(-1);
+  assert.equal(ins.params[5], 2, 'sobras = comprado - vendido (ignora o valor enviado)');
 });
 
 test('SQL injection: texto malicioso é tratado como dados (parâmetros), nunca como SQL', async () => {
@@ -223,14 +229,15 @@ test('nível: o gestor de stock pode marcar há/pouco/acabou; valor inválido é
 });
 
 // ---------- Vendas: recebido ----------
-test('vendas: o "recebido" é opcional e validado', async () => {
-  const ok = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_leftover: 2, qty_received: 20 }, { product_id: 2, qty_sold: 1, qty_received: '' }] } });
+test('vendas: vendidos e dispensados saem do stock; dispensados só nos produtos de entrega diária', async () => {
+  const before = app.db.calls.length;
+  const ok = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-11', rows: [{ product_id: 1, qty_sold: 5, qty_leftover: 2 }] } });
   assert.equal(ok.status, 201);
-  const ins = app.db.calls.filter((c) => c.sql.startsWith('INSERT INTO sales')).slice(-2);
-  assert.equal(ins[0].params[4], 20);
-  assert.equal(ins[1].params[4], null);
-  const bad = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-10', rows: [{ product_id: 1, qty_sold: 5, qty_received: -3 }] } });
+  const moves = app.db.calls.slice(before).filter((c) => c.sql.startsWith('INSERT INTO stock_movements'));
+  assert.deepEqual(moves.map((m) => [m.params[1], m.params[2]]), [['saida', 5], ['perda', 2]]);
+  const bad = await app.call('POST', '/sales/bulk', { token: ger(), body: { sale_date: '2026-01-11', rows: [{ product_id: 2, qty_sold: 1, qty_leftover: 1 }] } });
   assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /só os produtos de entrega diária têm dispensados/);
 });
 
 // ---------- Contas de demonstração e fim do 2FA ----------
