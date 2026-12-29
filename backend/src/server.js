@@ -74,4 +74,8 @@ const HINTS = {
   const consume = () => runPlanConsumption(db, config, logger).catch((err) => logger.error('plan_consumption_failed', { error: err.message }));
   await consume();
   setInterval(consume, 5 * 60 * 1000).unref();
+  // Pronto: aviso legível no terminal (docker compose logs / docker compose up) com o endereço para abrir
+  config.runtime.ready = true;
+  logger.info('ready', { url: config.appUrl });
+  console.log(`\n  CafeGest pronto: abra ${config.appUrl}\n`);
 })();

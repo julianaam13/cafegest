@@ -65,7 +65,8 @@ export function createApp({ db, config, logger }) {
   api.get('/health', async (req, res) => {
     try {
       await db.ping();
-      res.json({ status: 'ok', db: 'up' });
+      // ready: a base de dados já foi preparada (migrações e dados iniciais) — o iniciar.bat espera por isto
+      res.json({ status: 'ok', db: 'up', ready: config.runtime?.ready !== false });
     } catch (err) {
       logger.error('health_db_down', { code: err.code, error: err.message });
       res.status(503).json({ status: 'degraded', db: 'down' });

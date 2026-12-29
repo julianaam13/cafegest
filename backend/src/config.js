@@ -35,6 +35,9 @@ export function loadConfig(env = process.env) {
     lockMinutes: num(env.LOCK_MINUTES, 1), // bloqueio curto: o suficiente para travar tentativas em massa
     loginRateLimit: num(env.LOGIN_RATE_LIMIT, 15), // pedidos de login por IP / minuto
     apiRateLimit: num(env.API_RATE_LIMIT, 600), // pedidos por IP / minuto
+    // Endereço para abrir a app (só para o aviso "Pronto" no terminal)
+    appUrl: env.APP_URL || 'http://localhost:8080',
+    runtime: { ready: false },
   };
 
   config.warnings = [];

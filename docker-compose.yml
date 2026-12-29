@@ -51,6 +51,7 @@ services:
       GERENTE_PASSWORD: ${GERENTE_PASSWORD:-gerente123}
       STOCK_PASSWORD: ${STOCK_PASSWORD:-stock123}
       LOG_DIR: /app/logs
+      APP_URL: http://localhost:${WEB_PORT:-8080}
     volumes:
       - app_logs:/app/logs
     networks: [frontend_net, backend_net]
