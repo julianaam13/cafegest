@@ -15,13 +15,14 @@ const BUCKETS = {
 export default function salesRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
 
-  // Produtos de venda de um dia: disponível (o que há em stock), recebido (o que entrou no stock nesse dia),
+  // Produtos de venda de um dia: disponível (o que há em stock), recebido (o que chegou nesse dia: encomendas,
+  // entregas diárias, compras; as correções de vendas não contam),
   // vendidos e dispensados já registados. Os dispensados só existem nos produtos de entrega diária (bolos, pão...).
   r.get('/sales', requirePerm('sales:read'), ah(async (req, res) => {
     const date = v.date(req.query.date || todayStr(config.timezone), 'data');
     const rows = await db.query(
       `SELECT p.id AS product_id, p.name, p.unit, p.category, p.track_mode, p.qty AS stock, p.sale_price,
-              (sp.delivery_mode = 'diario') AS can_dispense, s.qty_sold, s.qty_leftover
+              (sp.delivery_mode = 'diario' OR p.daily_qty > 0) AS can_dispense, s.qty_sold, s.qty_leftover
          FROM products p
          LEFT JOIN suppliers sp ON sp.id = p.supplier_id
          LEFT JOIN sales s ON s.product_id = p.id AND s.sale_date = ?
@@ -30,7 +31,8 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
     );
     const received = await db.query(
       `SELECT product_id, SUM(qty) AS qty FROM stock_movements
-        WHERE type = 'entrada' AND DATE(created_at) = ? AND (note IS NULL OR note NOT LIKE 'Stock inicial%') GROUP BY product_id`,
+        WHERE type = 'entrada' AND DATE(created_at) = ? AND (note IS NULL OR (note NOT LIKE 'Stock inicial%' AND note NOT LIKE 'Correção%'))
+        GROUP BY product_id`,
       [date],
     );
     const recBy = new Map(received.map((x) => [x.product_id, Number(x.qty)]));
@@ -69,7 +71,7 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
     await db.tx(async (q) => {
       for (const x of rows) {
         const prod = await q(
-          `SELECT p.name, p.unit, p.track_mode, p.for_sale, sp.delivery_mode FROM products p LEFT JOIN suppliers sp ON sp.id = p.supplier_id WHERE p.id = ?`,
+          `SELECT p.name, p.unit, p.track_mode, p.for_sale, IF(p.daily_qty > 0, 'diario', sp.delivery_mode) AS delivery_mode FROM products p LEFT JOIN suppliers sp ON sp.id = p.supplier_id WHERE p.id = ?`,
           [x.product_id],
         );
         if (!prod.length || Number(prod[0].for_sale) !== 1) throw new HttpError(400, 'Produto de venda não encontrado');
@@ -96,10 +98,17 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
           await move(x.product_id, 'saida', dSold, `${dSold > 0 ? 'Vendas' : 'Correção de vendas'} de ${label}`);
           await move(x.product_id, 'perda', dLeft, `${dLeft > 0 ? 'Dispensados' : 'Correção de dispensados'} de ${label}`);
         }
+        // O que havia nesse dia (vendidos + dispensados + o que ficou): "esgotou" = vendeu tudo o que havia.
+        // Só se sabe ao registar o próprio dia (o stock de agora é o desse dia).
+        let had = null;
+        if (p.track_mode === 'quantidade' && date === todayStr(config.timezone)) {
+          const st = await q('SELECT qty FROM products WHERE id = ?', [x.product_id]);
+          had = Math.round(x.qty_sold + x.qty_leftover + Number(st[0]?.qty || 0));
+        }
         await q(
-          `INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover) VALUES (?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE qty_sold = VALUES(qty_sold), qty_leftover = VALUES(qty_leftover)`,
-          [x.product_id, date, x.qty_sold, x.qty_leftover],
+          `INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE qty_sold = VALUES(qty_sold), qty_leftover = VALUES(qty_leftover), qty_received = COALESCE(VALUES(qty_received), qty_received)`,
+          [x.product_id, date, x.qty_sold, x.qty_leftover, had],
         );
       }
     });
@@ -116,7 +125,8 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
 
     const perProduct = await db.query(
       `SELECT p.id AS product_id, p.name, SUM(s.qty_sold) AS sold, SUM(s.qty_leftover) AS leftover,
-              COUNT(*) AS days, SUM(s.qty_leftover = 0) AS sellout_days, MAX(sp.delivery_mode = 'diario') AS daily
+              COUNT(*) AS days, SUM(IF(s.qty_received IS NULL, s.qty_leftover = 0, s.qty_sold > 0 AND s.qty_sold >= s.qty_received)) AS sellout_days, SUM(s.qty_leftover > 0) AS leftover_days,
+              MAX(sp.delivery_mode = 'diario' OR p.daily_qty > 0) AS daily
          FROM sales s JOIN products p ON p.id = s.product_id LEFT JOIN suppliers sp ON sp.id = p.supplier_id
         WHERE s.sale_date BETWEEN ? AND ?
         GROUP BY p.id, p.name`,

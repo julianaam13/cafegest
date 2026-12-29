@@ -13,12 +13,19 @@ export default function dishRoutes({ db, config, audit, requirePerm }) {
   r.get('/dish-sales', requirePerm('sales:read'), ah(async (req, res) => {
     const date = v.date(req.query.date || todayStr(config.timezone), 'data');
     const rows = await db.query(
-      `SELECT r.id AS recipe_id, r.name, d.qty_sold
+      `SELECT r.id AS recipe_id, r.name, r.kind, d.qty_sold
          FROM recipes r LEFT JOIN dish_sales d ON d.recipe_id = r.id AND d.sale_date = ?
         ORDER BY r.name`,
       [date],
     );
-    res.json({ date, rows });
+    // Pratos que estavam no plano nesse dia (a página mostra só esses, com "Mostrar todos")
+    const dow = ((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+    const monday = new Date(Date.parse(`${date}T00:00:00Z`) - (dow - 1) * 86400000).toISOString().slice(0, 10);
+    const planned = new Set((await db.query(
+      'SELECT e.recipe_id FROM meal_plans p JOIN meal_plan_entries e ON e.plan_id = p.id WHERE p.week_start = ? AND e.day_of_week = ?',
+      [monday, dow],
+    )).map((x) => x.recipe_id));
+    res.json({ date, rows: rows.map((x) => ({ ...x, kind: x.kind || 'prato', planned: planned.has(x.recipe_id) })) });
   }));
 
   r.post('/dish-sales/bulk', requirePerm('sales:write'), ah(async (req, res) => {
@@ -84,11 +91,16 @@ export default function dishRoutes({ db, config, audit, requirePerm }) {
         WHERE p.track_mode = 'quantidade' ORDER BY p.name`,
     );
     const suppliers = await db.query(
-      `SELECT COALESCE(s.name, 'Sem fornecedor') AS supplier, COUNT(*) AS n_orders, SUM(o.qty * o.unit_price) AS spent,
-              AVG(o.qty * o.unit_price) AS avg_order
-         FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
-        WHERE o.status = 'recebido' AND o.unit_price IS NOT NULL
-        GROUP BY supplier ORDER BY spent DESC`,
+      // encomendas recebidas com preço + entregas diárias (com o preço combinado)
+      `SELECT supplier, COUNT(*) AS n_orders, SUM(total) AS spent, AVG(total) AS avg_order FROM (
+          SELECT COALESCE(s.name, 'Sem fornecedor') AS supplier, o.qty * o.unit_price AS total
+            FROM orders o LEFT JOIN suppliers s ON s.id = o.supplier_id
+           WHERE o.status = 'recebido' AND o.unit_price IS NOT NULL
+          UNION ALL
+          SELECT COALESCE(s.name, 'Sem fornecedor') AS supplier, d.qty * d.unit_price AS total
+            FROM daily_receipts d JOIN products p ON p.id = d.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
+           WHERE d.unit_price IS NOT NULL AND d.qty > 0
+        ) t GROUP BY supplier ORDER BY spent DESC`,
     );
     const n = (x) => (x === null || x === undefined ? null : Math.round(Number(x) * 100) / 100);
     res.json({
