@@ -495,7 +495,7 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
   const [products, setProducts] = useState(null);
   useEffect(() => { if (prods.data) setProducts(prods.data); }, [prods.data]);
   const [price, setPrice] = useState(recipe.sale_price ?? '');
-  const [weeklyEst, setWeeklyEst] = useState(recipe.weekly_portions ?? '');
+  const weeklyEst = recipe.weekly_portions ?? ''; // já não se escreve no formulário (as doses vêm do plano e das vendas)
   const [rkind, setRkind] = useState(recipe.kind || 'prato');
   const [name, setName] = useState(recipe.name);
   const daily = (recipe.kind || 'prato') === 'diario';
@@ -576,7 +576,7 @@ function RecipeForm({ recipe, canEdit, onClose, onSaved }) {
         {can('stats:read') && (
           <div className="row2">
             <Field label="Preço de venda (€)"><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} disabled={!canEdit} placeholder="Ex.: 8,50" /></Field>
-            <Field label="Pratos por semana (estimativa)"><input inputMode="numeric" value={weeklyEst} onChange={(e) => setWeeklyEst(e.target.value)} disabled={!canEdit} placeholder="Ex.: 40" /></Field>
+            <span />
           </div>
         )}
         <h3>Ingredientes {(rkind === 'diario' || daily)

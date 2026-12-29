@@ -37,11 +37,12 @@ export default function Stats() {
 }
 
 // Lista de um cartão: no máximo 5 linhas e "Ver todos ›" (abre o detalhe por produto)
+// Sempre no máximo 5 linhas (com empates fica só um deles) e "Ver todos": as caixas não crescem
 function TopList({ list, render, empty, onAll }) {
   if (!list.length) return <p className="muted">{empty}</p>;
   return (
     <>
-      {list.slice(0, 8).map(render)}
+      {list.slice(0, 5).map(render)}
       {onAll && <button className="link see-all" onClick={onAll}>Ver todos ›</button>}
     </>
   );
@@ -70,21 +71,22 @@ function Sales({ from, to }) {
           <div className="grid2 same">
             <section className="card">
               <h2>Mais vendidos</h2>
-              <TopList list={d.top} onAll={all} empty="—" render={(p) => <div className="stat-row" key={p.product_id}><span>{p.name}</span><Bar value={p.sold} max={maxSold} /><strong>{p.sold}</strong></div>} />
+              <TopList list={d.top} onAll={all} empty="—" render={(p) => <div className="stat-row" key={p.product_id}><span className="ellipsis" title={p.name}>{p.name}</span><Bar value={p.sold} max={maxSold} /><strong>{p.sold}</strong></div>} />
             </section>
             <section className="card">
               <h2>Menos vendidos</h2>
-              <TopList list={d.bottom} onAll={all} empty="—" render={(p) => <div className="stat-row" key={p.product_id}><span>{p.name}</span><Bar value={p.sold} max={maxSold} kind="gray" /><strong>{p.sold}</strong></div>} />
+              <TopList list={d.bottom} onAll={all} empty="—" render={(p) => <div className="stat-row" key={p.product_id}><span className="ellipsis" title={p.name}>{p.name}</span><Bar value={p.sold} max={maxSold} kind="gray" /><strong>{p.sold}</strong></div>} />
             </section>
             <section className="card">
               <h2>Esgotam com frequência</h2>
               <TopList list={d.frequent_sellouts} onAll={all} empty="Nenhum produto esgotou em mais de 30% dos dias."
-                render={(p) => <div className="stat-row" key={p.product_id}><span>{p.name}</span><span /><Badge kind="red">{fmtNum(p.sellout_rate)}% dos dias</Badge></div>} />
+                render={(p) => <div className="stat-row badge-row" key={p.product_id}><span className="ellipsis" title={p.name}>{p.name}</span><Badge kind="red">{fmtNum(p.sellout_rate)}% dos dias</Badge></div>} />
             </section>
             <section className="card">
-              <h2>Dispensam-se muito</h2>
-              <TopList list={d.excess} onAll={all} empty="Nenhum produto com mais de 20% dispensado."
-                render={(p) => <div className="stat-row" key={p.product_id}><span>{p.name}</span><span /><Badge kind="orange">{fmtNum(p.waste_rate)}% dispensado</Badge></div>} />
+              <h2>Dispensam-se muito <InfoTip text="Produtos de entrega diária em que sobrou (e se dispensou) alguma coisa em mais de metade dos dias. O número é a média do que sobra por dia: pode valer a pena pedir menos." /></h2>
+              <TopList list={d.excess} onAll={all} empty="Nenhum produto sobra em mais de metade dos dias."
+                render={(p) => <div className="stat-row badge-row" key={p.product_id}><span className="ellipsis" title={p.name}>{p.name}</span>
+                  <Badge kind="orange">sobram ~{fmtNum(p.avg_leftover_per_day)} por dia</Badge></div>} />
             </section>
           </div>
 
@@ -227,10 +229,10 @@ function Costs() {
           {d && d.suppliers.filter((x) => match(x.supplier)).length === 0 && <p className="muted">Sem encomendas recebidas com preço.</p>}
           {d && <div className="table-wrap">
             <table>
-              <thead><tr><th>Fornecedor</th><th className="num">Encomendas</th><th className="num">Total gasto</th><th className="num">Média por encomenda</th></tr></thead>
+              <thead><tr><th>Fornecedor</th><th className="num">Entregas <InfoTip text="Encomendas recebidas com preço e entregas diárias (com o preço combinado)." /></th><th className="num">Total gasto</th><th className="num">Média por entrega</th></tr></thead>
               <tbody>
                 {d.suppliers.filter((x) => match(x.supplier)).map((x) => (
-                  <tr key={x.supplier}><td data-label="Fornecedor">{x.supplier}</td><td data-label="Encomendas" className="num">{x.n_orders}</td><td data-label="Total gasto" className="num">{fmtEur(x.spent)}</td><td data-label="Média por encomenda" className="num">{fmtEur(x.avg_order)}</td></tr>
+                  <tr key={x.supplier}><td data-label="Fornecedor">{x.supplier}</td><td data-label="Entregas" className="num">{x.n_orders}</td><td data-label="Total gasto" className="num">{fmtEur(x.spent)}</td><td data-label="Média por entrega" className="num">{fmtEur(x.avg_order)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -255,7 +257,7 @@ function DishesSold({ from, to, match }) {
         <div className="table-wrap">
           <table>
             <thead><tr>
-              <th>Prato</th><th className="num">Média por dia servido</th><th className="num">Por semana</th><th className="num">Vendidos</th>
+              <th>Prato</th><th className="num">Média por dia servido</th><th className="num">Por semana <InfoTip text="Média de doses vendidas numa semana. Um prato que só vai ao menu uma vez por semana tem a média por semana igual à de um dia." /></th><th className="num">Vendidos</th>
               <th className="num">Dias <InfoTip text="Número de dias em que o prato teve vendas registadas neste intervalo (são os dias que contam para a média)." /></th>
             </tr></thead>
             <tbody>

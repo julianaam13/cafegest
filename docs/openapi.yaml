@@ -84,14 +84,63 @@ paths:
       tags: [Compras]
       summary: Stock baixo, lista de compras, por encomendar e a chegar (para o Início)
       description: >-
-        low = urgente (plano de hoje e amanhã a contar com o que vem a caminho, menos de 2 dias de vendas, ou por nível);
-        to_order = sugestões por fornecedor de entrega semanal (plano até ao fim da semana seguinte; balcão pelas vendas);
+        low = urgente (plano de hoje e amanhã a contar com o que vem a caminho; balcão que acaba antes da próxima entrega,
+        com runs_out, next_delivery e missing; ou por nível);
+        to_order = sugestões por fornecedor de entrega semanal (da entrega order_from ao domingo order_until, descontando o
+        que vai haver nesse dia: at_delivery; balcão pelas vendas);
         pending = encomendas criadas à mão; arriving = encomendas feitas; daily = entregas diárias de hoje por confirmar.
         Para o gestor de stock só produtos de compra e sem encomendas.
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /deliveries/today:
+    get:
+      tags: [Encomendas]
+      summary: Entregas diárias combinadas e o que já se tratou hoje (received; 0 = não chegou)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Encomendas]
+      summary: Chegou (entra o combinado, com o preço combinado) ou não chegou (missed true)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id]
+              properties:
+                product_id: { type: integer }
+                missed: { type: boolean }
+      responses:
+        '201': { description: Registado }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: 'A entrega de hoje já foi tratada' }
+  /deliveries/daily/{productId}:
+    put:
+      tags: [Encomendas]
+      summary: Combinar, mudar ou parar (qty vazia ou 0) uma entrega diária
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: productId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                qty: { type: number, nullable: true, description: 'Quantidade por dia' }
+                unit_price: { type: number, nullable: true }
+      responses:
+        '200': { description: OK }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /shopping-list:
     get:
       tags: [Compras]
@@ -130,7 +179,7 @@ paths:
               properties:
                 product_id: { type: integer }
                 qty: { type: number, nullable: true }
-                note: { type: string, maxLength: 200, nullable: true }
+                note: { type: string, maxLength: 40, nullable: true }
       responses:
         '201': { description: Criado }
         '200': { description: 'Já havia um pedido aberto para o produto (atualizado)' }

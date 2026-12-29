@@ -229,8 +229,10 @@ export default function Checklist() {
                 <label className="check-main">
                   <input type="checkbox" checked={!!m || inQueue} disabled={inQueue || !can('stock:write')} onChange={() => toggle(l)} aria-label={`Comprado: ${l.name}`} />
                   <span className="check-name">{l.name}</span>
-                  <span className="muted">{inQueue ? '' : l.to_buy == null ? 'perguntar ao gerente' : fmtQty(l.to_buy, l.unit)}</span>
-                  {l.restock && <Badge kind="orange">{l.level === 'acabou' ? 'Acabou' : 'Pouco'}</Badge>}
+                  <span className="muted">
+                    {l.restock && !inQueue && <>{l.level === 'acabou' ? 'Acabou' : 'Pouco'} · </>}
+                    {inQueue ? '' : l.to_buy == null ? 'Por definir pelo gerente' : fmtQty(l.to_buy, l.unit)}
+                  </span>
                   {inQueue && <Badge kind="blue">Na fila</Badge>}
                 </label>
                 {l.request && <div className="request-note small-text check-note">Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}</div>}

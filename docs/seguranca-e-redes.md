@@ -46,7 +46,6 @@ A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder bot
 | Ver produtos, quantidades e **custo médio**; registar entradas/saídas/perdas (todos os produtos) | ✔ | ✔ |
 | Criar produtos; editar, apagar e corrigir o último preço dos produtos **de compra** (supermercado / sem fornecedor) | ✔ | ✔ |
 | Editar, apagar ou corrigir o preço de produtos **de encomenda** (talho, padaria, pastelaria, bebidas…) | ✘ (403) | ✔ |
-| **Acertar inventário** | ✘ | ✔ |
 | Checklist de compras (com preço) | ✔ | ✔ |
 | Ver o plano semanal (com quantidades por prato); ver a lista de compras do supermercado | ✔ | ✔ |
 | Pedir compras para a lista ("Pedido pelo gerente") | ✘ | ✔ |

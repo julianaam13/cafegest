@@ -125,3 +125,33 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 | Épocas: sobras calculadas; vendido > comprado | limite | sobras = comprado − vendido; 400 | `api.test.js` |
 | Épocas: novo produto e encomendado | normal | fica no stock a 0; cartão a cinzento | E2E `fase6` |
 | Checklist aberta e acesso terminado | segurança | ao marcar, bloqueia e volta ao início de sessão | E2E `fase6` |
+
+
+## Ronda 7: entregas diárias como encomendas, sugestões a partir do dia da entrega, stock baixo até à entrega
+
+| Caso | Tipo | Esperado | Onde está a evidência |
+|---|---|---|---|
+| Sugestões de encomenda: o stock gasta-se até à entrega (segunda); pede-se o que falta para a semana seguinte | normal | Coca-Cola 60 em stock, 22/dia, entrega daqui a 7 dias → 7 packs (168 un), não 10 | `logic.test.js`, `shopping.test.js`, E2E `fase7` |
+| Stock baixo (balcão): o stock não chega até à próxima entrega | normal | "acaba ~qui · entrega seg"; à segunda o que está a chegar conta | `logic.test.js`, E2E `fase7` |
+| Stock baixo → "Comprar no supermercado" | normal | pedido do gerente com o que falta até à entrega, na checklist em Supermercado | E2E `fase7` |
+| Pedido do gerente de qualquer produto | normal | vai sempre para Supermercado na checklist | `shopping.test.js`, E2E `fase7` |
+| Entrega diária: Chegou / Não chegou / Chegou tudo | normal | entra o combinado com o preço (custo médio e gasto por fornecedor); "não chegou" fica a 0; só uma vez por dia | `consumption.test.js`, E2E `fase7` |
+| Combinar, mudar e parar uma entrega diária | normal / segurança | só o gerente; não no supermercado | `consumption.test.js`, E2E `fase7` |
+| Editar um produto não apaga a entrega diária combinada | limite | o combinado fica | E2E `fase7` |
+| Encomenda com embalagem | normal | escreve-se em embalagens (20 grades = 480 un) | E2E `fase7`, `units.test.js` |
+| Vendas: corrigir vendidos / dispensados | limite | o Recebido não muda | E2E `fase7` |
+| Esgotou / sobra muitas vezes | normal | esgotou = vendeu tudo o que havia; sobra em mais de metade dos dias | `logic.test.js` |
+| Checklist: desativar no telemóvel sem rede | segurança | apaga o acesso e volta ao início de sessão | E2E `fase7` |
+| Checklist sem ligação ao servidor há mais de 12 h | segurança | não abre até haver ligação | E2E `fase7` |
+| Acesso terminado enquanto estava sem rede | segurança | bloqueia logo que volta a rede | E2E `fase7` |
+| Stock baixo depois de "Comprar no supermercado" | normal | aviso a verde; a linha mostra "na lista · 94 un" | E2E `fase7` |
+| Nova encomenda de um produto que já tem encomenda aberta | limite | aviso com o que já está encomendado | E2E `fase7` |
+| Nota de uma encomenda | normal | muda-se no ⋯ e aparece no Início | E2E `fase7` |
+| Histórico das encomendas | normal | inclui as entregas diárias (chegou / não chegou) | E2E `fase7` |
+| Registar no Stock | normal | só Entrada, Saída e Perda (sem "Acertar inventário") | E2E `fase7` |
+| Artigo feito no café apagado | normal | deixa de aparecer nas Vendas | E2E `fase7` |
+| Vendas › Pratos | normal | só os do plano do dia (Pratos / Sopas / Extras); "Mostrar todos" | E2E `fase7` |
+| Fornecedor com horário diferente por dia | normal | guarda por dia; no cartão junta os dias seguidos | E2E `fase7` |
+| Lista de compras: produto por nível sem quantidade | normal | "! falta a quantidade" a laranja (gerente) | E2E `fase7` |
+| Estatísticas: Esgotam / Dispensam-se | normal | etiquetas da mesma largura, "Ver todos" à mesma altura | E2E `fase7` |
+| Arranque | normal | `/api/health` com `ready: true` depois dos dados iniciais; aviso "CafeGest pronto: abra …" | `api.test.js`, `iniciar.bat` |

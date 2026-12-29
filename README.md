@@ -14,6 +14,8 @@ cp .env.example .env        # Windows PowerShell: copy .env.example .env
 docker compose up -d --build
 ```
 
+No Windows também pode fazer duplo clique em **`iniciar.bat`**: arranca o Docker, espera que a aplicação esteja pronta e escreve no fim *"CafeGest pronto: abra http://localhost:8080"* (o mesmo aviso aparece em `docker compose logs backend`).
+
 Abra **http://localhost:8080**. É só neste computador (a porta não fica exposta à rede) e, como `localhost` é considerado seguro pelos navegadores, **não há aviso de certificado**. Para os telemóveis, ver [Acesso de fora do café (Tailscale)](#acesso-de-fora-do-café-tailscale). O primeiro arranque cria as tabelas e os dados de demonstração.
 
 | Utilizador | Palavra-passe | Perfil |
@@ -38,7 +40,6 @@ são migradas sozinhas no arranque: a conta partilhada passa a `stock` e as cont
 | Stock: ver quantidades e custo médio | sim | sim |
 | Stock: entradas, saídas, perdas | todos os produtos | todos os produtos |
 | Stock: criar, editar, apagar e corrigir o último preço | todos | só os de compra (supermercado / sem fornecedor); os de encomenda são do gerente |
-| Acertar inventário | sim | não |
 | Planeamento e Receitas | ver e editar o plano; receitas | só ver o plano (com as quantidades de cada prato); sem receitas |
 | Compras e Encomendas | os dois separadores; pede compras | só a lista de compras |
 | Encomendas, fornecedores, vendas, estatísticas, épocas festivas, administração | sim | não (o menu não aparece e a API responde 403) |
@@ -89,7 +90,9 @@ ficou por comprar continua lá.
   com a última lista guardada; o botão **Entrar** leva ao login para o resto da app. Só dá acesso à checklist (ver a lista,
   registar compras); vale 30 dias (`SESSION_DAYS_STOCK` no `.env`, 0 desliga); no servidor fica só o hash; podem ser
   vários telemóveis. O gerente vê e termina cada um em **Administração → Checklist em telemóveis**: no próximo contacto
-  com o servidor o telemóvel apaga o acesso e a lista guardada. Mudar ou repor a palavra-passe do stock também termina todos.
+  com o servidor o telemóvel apaga o acesso e a lista guardada (com a app aberta confirma a cada 30 s, ao voltar à app e logo
+  que volta a rede). Sem falar com o servidor há **mais de 12 horas** (sem rede / sem Tailscale), a checklist deixa de abrir
+  até haver ligação. *Desativar neste telemóvel* funciona mesmo sem rede. Mudar ou repor a palavra-passe do stock também termina todos.
 - **Preço fora do normal** (ver *Compras, encomendas e preços*): a checklist avisa logo, mesmo sem rede (leva o último
   preço de cada produto). Recusado → corrigir na linha; fora do normal → **Está certo** / **Corrigir**. Se o servidor ainda
   assim o estranhar ao sincronizar, a compra não entra no stock e aparece em **Preços para rever**.
@@ -121,24 +124,27 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 
 ## Compras, encomendas e preços
 
-- **Fornecedores**: *por encomenda* (o gerente encomenda) ou *no supermercado* (vai-se à loja; aparece na checklist). Os de encomenda entregam **uma vez por semana** (o fornecedor passa à sexta e entrega à segunda) ou **todos os dias** (pão, bolos, salgados, fruta). Produtos sem fornecedor contam como supermercado.
+- **Fornecedores**: *por encomenda* (o gerente encomenda) ou *no supermercado* (vai-se à loja; aparece na checklist). Os de encomenda entregam **uma vez por semana** (o fornecedor passa à sexta e entrega à segunda) ou **todos os dias** (pão, bolos, salgados, fruta). Produtos sem fornecedor contam como supermercado. Os dias de entrega escolhem-se com um clique e o horário pode ser igual todos os dias ou **diferente por dia** (no cartão, os dias seguidos com o mesmo horário juntam-se: "Seg a Sex 07:00-09:00 · Sáb 08:00-10:00").
 - **Às 9h** de cada dia sai do stock o que o plano desse dia usa (as doses planeadas, vendam-se ou não). Se o servidor estiver desligado às 9h, sai quando voltar a ligar. Os movimentos ficam como "Plano de dd/mm".
 - **Lista de compras** (supermercado) = o que o plano ainda gasta **de hoje até ao fim da semana** − stock − o que já está encomendado. Ao sábado à tarde e ao domingo vai até ao próximo dia com plano. Não há mínimos.
-- **Produtos por nível** (sal, salsa…): em "pouco"/"acabou" entram na lista sem quantidade. O stock vê "perguntar ao gerente"; o gerente escreve quanto e fica um pedido.
-- **Pedido do gerente**: compra-se mesmo que haja stock (uma só linha por produto; menu ⋯ para mudar ou tirar). Também serve para um produto de encomenda que acabou a meio da semana: vai-se buscar ao supermercado.
+- **Produtos por nível** (sal, salsa…): em "pouco"/"acabou" entram na lista sem quantidade. O stock vê "Por definir pelo gerente"; o gerente vê "! falta a quantidade" a laranja, carrega em **+**, escreve quanto e fica um pedido.
+- **Pedido do gerente**: compra-se mesmo que haja stock (uma só linha por produto; menu ⋯ *Editar pedido* / *Tirar pedido*; nota até 40 caracteres). Vai **sempre para o Supermercado** na checklist — também num produto de encomenda que acabou a meio da semana.
 - **Encomendas** (gerente), num só sítio:
-  - **Por encomendar**, por fornecedor: as encomendas criadas à mão e as **sugestões** da app — produtos do plano até ao fim da semana seguinte; bebidas, gelados, chocolates e afins pelas **vendas das últimas 4 semanas**, arredondadas a embalagens inteiras (grade/pack/caixa). O ⓘ explica de onde vem cada número. *Já encomendei a …* passa tudo para "A chegar".
-  - **A chegar**: encomendas feitas e as **entregas diárias** de hoje (quantidade combinada, editável; *Chegou* / *Chegou tudo*).
-  - O stock conta unidades; as encomendas mostram também as embalagens (ex.: 480 un = 20 grades).
-- **Stock baixo** (Início) = urgente: o que não chega para hoje e amanhã segundo o plano (a contar com o que já vem a caminho), bebidas e afins com menos de 2 dias de vendas, e produtos por nível em "pouco"/"acabou". As entregas diárias não contam (chegam todos os dias).
-- **Quantidades**: tudo o que se pesa está em kg / g / l (alface, couve, pão…); bebidas, bolos e chocolates à unidade. Abaixo de 1 kg / 1 l mostram-se em g / ml.
+  - **Por encomendar**, por fornecedor (cada fornecedor abre e fecha): as encomendas criadas à mão e as **sugestões** da app. A encomenda de sexta chega na segunda e tem de durar até ao domingo seguinte, por isso conta-se **o que vai haver no dia da entrega** (o stock gasta-se até lá) e pede-se o que falta para essa semana: produtos do plano pelo plano; bebidas, gelados, chocolates e afins pelas **vendas das últimas 4 semanas**. O ⓘ explica de onde vem cada número. *Já encomendei* passa tudo para "A chegar".
+  - **A chegar**, por fornecedor: encomendas feitas (*Chegou* pede o preço) e as **entregas diárias** de hoje (*Chegou* / *Chegou tudo*; no ⋯, *Não chegou*).
+  - **Entregas diárias combinadas**: o que cada fornecedor traz todos os dias (quantidade por dia e **preço**). Combinam-se em *+ Nova encomenda* → *Todos os dias*; no ⋯, *Mudar o combinado* e *Parar*. Ao chegar, entra no stock com o preço combinado (conta no custo médio e no gasto por fornecedor).
+  - **Embalagens**: encomenda-se à embalagem (ex.: 20 grades = 480 un); o stock e as vendas contam unidades. A embalagem é do produto (opcional; vazio = encomenda-se à unidade / ao kg).
+  - **Nota** das encomendas criadas à mão (ex.: "Para as tostas"): aparece no Início e muda-se no ⋯ (*Editar nota*). Se já houver uma encomenda aberta do mesmo produto, a *Nova encomenda* avisa e pede só a quantidade a mais.
+  - **Histórico**: encomendas recebidas / canceladas e as entregas diárias (chegou / não chegou).
+- **Stock baixo** (Início) = urgente: o que não chega para hoje e amanhã segundo o plano (a contar com o que já vem a caminho), bebidas e afins que **acabam antes da próxima entrega** (segunda; ex.: "acaba ~qui · entrega seg") e produtos por nível em "pouco"/"acabou". A seta destes produtos deixa escolher *Comprar no supermercado* (pedido do gerente com o que falta até à entrega) ou *Ver encomenda*; por baixo do nome aparece o estado ("na lista · 94 un", "encomendado · 168 un"). As entregas diárias não contam (chegam todos os dias).
+- **Quantidades**: tudo o que se pesa está em kg / g / l (alface, couve, pão de forma…); pão, broas, bebidas, bolos e chocolates à unidade. Abaixo de 1 kg / 1 l mostram-se em g / ml.
 - **Preços fora do normal** (checklist e receção de encomendas), comparados com o **último preço** pago (ou o custo médio, se ainda não há preços):
   - **recusado** (corrigir): 100 € ou mais por unidade, ou 3 vezes o último preço, ou um terço ou menos;
   - **pede confirmação** (*Está certo* / *Corrigir*): mais de 50% acima do último preço, metade ou menos, ou total da linha de 500 € ou mais;
   - quando confirmado, **entra sempre no stock e no custo médio**; recusado ou por confirmar, não entra nada. Na receção de encomendas o aviso aparece dentro da janela, junto ao botão.
   Limites em `backend/src/lib/pricing.js` (e iguais em `frontend/src/lib/priceCheck.js`, para avisar sem rede). Um engano corrige-se em Stock → ⋯ → Corrigir último preço.
-- **Vendas** (ligadas ao stock): *Recebido* (o que entrou no stock nesse dia) e *Disponível* (o que há) são automáticos; *Vendidos* e *Dispensados* (o que se deitou fora; só nos produtos de entrega diária) saem do stock ao guardar cada linha. Os **artigos feitos no café** (tosta mista, torrada, sandes) não têm stock: cada venda gasta os ingredientes (ex.: tosta mista = 2 fatias de pão de forma, fiambre, queijo, manteiga).
-- **Início**: Gerente — **Hoje** (a toda a altura) | **Ajustar doses** | **Stock baixo** e, por baixo, um bloco **Por encomendar | A chegar**. Gestor de stock — **Hoje | Stock baixo | Compras por fazer**. Os blocos têm a mesma altura e *Ver todos* quando não cabe.
+- **Vendas** (ligadas ao stock): *Recebido* (o que chegou nesse dia: encomendas, entregas diárias, compras; as correções de vendas não contam) e *Disponível* (o que há) são automáticos; *Vendidos* e *Dispensados* (o que se deitou fora; só nos produtos de entrega diária) saem do stock ao guardar cada linha. Os **artigos feitos no café** (tosta mista, torrada, sandes) não têm stock: cada venda gasta os ingredientes (ex.: tosta mista = 2 fatias de pão de forma, fiambre, queijo, manteiga); criam-se, editam-se e apagam-se em *Artigos feitos no café*. No separador **Pratos** aparecem só os pratos do plano desse dia (Pratos, Sopas e Extras — arroz, batata frita, salada), cada um com o seu *Guardar*; *Mostrar todos* deixa registar outro.
+- **Início**: Gerente — **Hoje** à esquerda (do tamanho do que tem; cresce ao abrir um prato) e, à direita, **Ajustar doses** | **Stock baixo** e, por baixo, **Por encomendar | A chegar** (este por fornecedor). Gestor de stock — **Hoje | Stock baixo | Compras por fazer**. Os blocos de uma fila têm a mesma altura (ao abrir um prato só o *Hoje* cresce) e *Ver todos* quando não cabe.
 - **Receitas**: nome · custo por dose · preço · margem (prato do dia: 6 €, com sopa incluída; sopa sozinha: 1,50 €). Os acompanhamentos de todos os dias (arroz, batata frita, salada) têm a **quantidade gasta por dia**, sem doses. Editar uma receita que não está no plano guarda logo (não pergunta a partir de quando).
 - **Plano da semana em agenda** (Pratos / Sopas / Todos os dias). *Editar plano* abre os campos.
 - **Dados de demonstração**: catálogo de um café com fornecedores por marca (simulados), bebidas com o tamanho no nome (ex.: "Super Bock 33 cl", grade de 24, ~20 grades por semana), fruta, épocas festivas da pastelaria (bolo-rei, bolo-rei de chocolate, torta de noz, pão de ló, bolo de bolacha…), 60 dias de vendas e o plano semanal do café. Acompanhamentos por dia: arroz 2 kg, batata frita 3 kg, salada 1 kg de alface + 1 kg de tomate + 0,3 kg de cebola; panados (prato do dia alternativo) ~2 kg por dia. Para recriar os dados: `docker compose down -v && docker compose up -d --build`.
@@ -159,7 +165,7 @@ documento é válido, que cada caminho descrito existe e que os protegidos recus
 
 ```bash
 cd backend && npm install
-npm test                                              # 113 testes: regras de negócio, validação, API, permissões, falha da BD
+npm test                                              # 115 testes: regras de negócio, validação, API, permissões, falha da BD
 E2E_URL=http://localhost:8080/api npm run test:e2e    # 12 testes contra a aplicação REAL (com o Docker a correr)
 ./scripts/teste-falha-bd.sh                           # para o MySQL, observa a reação e a recuperação
 ./scripts/teste-backup-restore.sh                     # cópia -> perda de dados simulada -> restauro

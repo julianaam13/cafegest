@@ -16,7 +16,7 @@ palavras-passe, desbloquear/desativar contas e consultar a auditoria. Cada conta
 - **Segurança:** menos contas para gerir; contudo a palavra-passe do `stock` é conhecida por quem trabalha em stock.
   Mitigações já existentes: bloqueio por tentativas falhadas (que, nesta conta, afeta toda a equipa de stock),
   palavra-passe com mínimo de 8 caracteres, sessão curta (2 h), o gerente repõe a palavra-passe quando alguém sai,
-  e as ações sensíveis (acertar inventário, apagar, estatísticas, utilizadores) continuam só para o gerente.
+  e as ações sensíveis (apagar produtos de encomenda, encomendas, estatísticas, utilizadores) continuam só para o gerente.
 - **Facilidade de utilização:** um único login para a equipa de stock, sem contas a criar.
 - **Auditoria:** o IP deixou de aparecer no ecrã e só se guarda nos eventos de início de sessão
   (login, falhado, bloqueado, recusado), que são os relevantes para segurança.
