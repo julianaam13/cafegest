@@ -22,7 +22,7 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
     const b = req.body || {};
     const productId = v.id(b.product_id, 'produto');
     const qty = b.qty === undefined || b.qty === null || b.qty === '' ? null : v.quantity(b.qty, 'quantidade', { max: 100000 });
-    const note = v.str(b.note, 'nota', { max: 200, optional: true });
+    const note = v.str(b.note, 'nota', { max: 40, optional: true });
     const p = await db.query("SELECT name FROM products WHERE id = ? AND track_mode <> 'sem_stock'", [productId]);
     if (!p.length) throw new HttpError(404, 'Produto não encontrado');
     const open = await db.query('SELECT id FROM shopping_requests WHERE product_id = ? AND done_at IS NULL', [productId]);

@@ -28,7 +28,7 @@ const fun = () => tokenFor(2);
 test('health: 200 com a BD ligada', async () => {
   const r = await app.call('GET', '/health');
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { status: 'ok', db: 'up' });
+  assert.deepEqual(r.data, { status: 'ok', db: 'up', ready: false }, 'ready: só depois das migrações e dos dados iniciais');
 });
 
 test('FALHA da BD: health e pedidos devolvem 503 sem rebentar, e recuperam depois', async () => {

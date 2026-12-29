@@ -44,21 +44,51 @@ test('antes das 9h não sai nada de hoje; depois das 9h sai (e faz os dias em fa
   assert.ok(f.done.includes('2026-12-23'));
 });
 
-test('entregas diárias: o gerente confirma (entra no stock); o stock não; não se confirma duas vezes', async () => {
-  let confirmed = false;
-  const app = await startApp({ handler: (sql) => {
-    if (/FROM products p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = \? AND s.delivery_mode = 'diario'/.test(sql)) return [{ name: 'Pastel de nata' }];
-    if (/INSERT IGNORE INTO daily_receipts/.test(sql)) { const r = { affectedRows: confirmed ? 0 : 1 }; confirmed = true; return r; }
+test('entregas diárias: o gerente confirma (entra o combinado, com o preço); "não chegou"; o stock não; não se trata duas vezes', async () => {
+  const done = new Set();
+  const app = await startApp({ handler: (sql, params) => {
+    if (/SELECT name, qty, unit_cost, daily_qty, daily_price FROM products WHERE id = \? AND daily_qty > 0/.test(sql)) return [{ name: 'Pastel de nata', qty: 2, unit_cost: 0.4, daily_qty: 60, daily_price: 0.45 }];
+    if (/INSERT IGNORE INTO daily_receipts/.test(sql)) { const r = { affectedRows: done.has(params[0]) ? 0 : 1 }; done.add(params[0]); return r; }
     if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return [{ qty: 2 }];
     if (/^\s*(INSERT|UPDATE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
     return [];
   } });
   try {
-    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(2), body: { product_id: 5, qty: 60 } })).status, 403);
+    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(2), body: { product_id: 5 } })).status, 403);
     const before = app.db.calls.length;
-    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(1), body: { product_id: 5, qty: 58 } })).status, 201);
-    const mv = app.db.calls.slice(before).find((c) => c.sql.startsWith('INSERT INTO stock_movements'));
-    assert.deepEqual([mv.params[1], mv.params[2], mv.params[4]], ['entrada', 58, 'Entrega diária']);
-    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(1), body: { product_id: 5, qty: 58 } })).status, 409);
+    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(1), body: { product_id: 5 } })).status, 201);
+    const calls = app.db.calls.slice(before);
+    const mv = calls.find((c) => c.sql.startsWith('INSERT INTO stock_movements'));
+    assert.deepEqual([mv.params[1], mv.params[2], mv.params[4]], ['entrada', 60, 'Entrega diária']);
+    const rec = calls.find((c) => /INSERT IGNORE INTO daily_receipts/.test(c.sql));
+    assert.deepEqual([rec.params[2], rec.params[3]], [60, 0.45], 'fica com o preço combinado (gasto por fornecedor)');
+    assert.ok(calls.some((c) => c.sql.startsWith('UPDATE products SET unit_cost')), 'atualiza o custo médio');
+    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(1), body: { product_id: 5 } })).status, 409);
+    // não chegou: fica registado a 0 e não mexe no stock
+    const b2 = app.db.calls.length;
+    assert.equal((await app.call('POST', '/deliveries/today', { token: tokenFor(1), body: { product_id: 6, missed: true } })).status, 201);
+    const c2 = app.db.calls.slice(b2);
+    assert.equal(c2.find((c) => /INSERT IGNORE INTO daily_receipts/.test(c.sql)).params[2], 0);
+    assert.ok(!c2.some((c) => c.sql.startsWith('INSERT INTO stock_movements')));
+  } finally { await app.close(); }
+});
+
+test('entregas diárias: combinar, mudar e parar (só o gerente; não no supermercado)', async () => {
+  const app = await startApp({ handler: (sql, params) => {
+    if (/SELECT p.name, p.track_mode, s.kind FROM products p/.test(sql)) return [{ name: params[0] === 9 ? 'Arroz' : 'Pastel de nata', track_mode: 'quantidade', kind: params[0] === 9 ? 'compra' : 'encomenda' }];
+    if (/^\s*(INSERT|UPDATE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
+    return [];
+  } });
+  try {
+    assert.equal((await app.call('PUT', '/deliveries/daily/5', { token: tokenFor(2), body: { qty: 30, unit_price: 0.45 } })).status, 403);
+    let before = app.db.calls.length;
+    assert.equal((await app.call('PUT', '/deliveries/daily/5', { token: tokenFor(1), body: { qty: 30, unit_price: 0.45 } })).status, 200);
+    let up = app.db.calls.slice(before).find((c) => c.sql.startsWith('UPDATE products SET daily_qty'));
+    assert.deepEqual(up.params, [30, 0.45, 5]);
+    before = app.db.calls.length;
+    assert.equal((await app.call('PUT', '/deliveries/daily/5', { token: tokenFor(1), body: { qty: 0 } })).status, 200);
+    up = app.db.calls.slice(before).find((c) => c.sql.startsWith('UPDATE products SET daily_qty'));
+    assert.deepEqual(up.params, [null, null, 5], 'parar');
+    assert.equal((await app.call('PUT', '/deliveries/daily/9', { token: tokenFor(1), body: { qty: 2 } })).status, 400);
   } finally { await app.close(); }
 });

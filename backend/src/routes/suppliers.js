@@ -11,7 +11,7 @@ export default function supplierRoutes({ db, audit, requirePerm }) {
     phone: v.str(b.phone, 'telefone', { max: 30, optional: true }),
     email: v.str(b.email, 'email', { max: 120, optional: true }),
     delivery_days: v.str(b.delivery_days, 'dias de entrega', { max: 100, optional: true }),
-    delivery_hours: v.str(b.delivery_hours, 'horário de entrega', { max: 50, optional: true }),
+    delivery_hours: v.str(b.delivery_hours, 'horário de entrega', { max: 200, optional: true }),
     notes: v.str(b.notes, 'notas', { max: 255, optional: true }),
     kind: v.oneOf(b.kind ?? 'encomenda', ['encomenda', 'compra'], 'tipo'),
     delivery_mode: v.oneOf(b.delivery_mode ?? 'semanal', ['semanal', 'diario'], 'entrega'),

@@ -87,33 +87,57 @@ test('sugestões de encomenda: plano até ao fim da semana seguinte; balcão pel
   assert.equal(groupBySupplier(lines).length, 2);
 });
 
-test('stock baixo: plano de hoje e amanhã, menos de 2 dias de vendas, por nível; entregas diárias não contam', () => {
+test('sugestões: o que vai haver no dia da entrega (o stock gasta-se até lá); entregas diárias não entram', () => {
+  const products = [
+    P({ id: 1, name: 'Coca-Cola', unit: 'un', qty: 60, for_sale: 1, pack_size: 24, pack_name: 'pack', supplier_kind: 'encomenda', supplier_name: 'Coca-Cola' }),
+    P({ id: 2, name: 'Fanta', unit: 'un', qty: 200, for_sale: 1, pack_size: 24, supplier_kind: 'encomenda', supplier_name: 'Coca-Cola' }),
+    P({ id: 3, name: 'Croissant', unit: 'un', qty: 0, for_sale: 1, daily_qty: 25, supplier_kind: 'encomenda', supplier_name: 'Pastelaria' }),
+  ];
+  // segunda 28/12: a entrega é a 04/01 (7 dias); vende 22 por dia
+  const lines = computeOrderSuggestions({ products, need: new Map(), avgPerDay: new Map([[1, 22], [2, 22], [3, 20]]), daysBefore: 7, rangeDays: 7 });
+  assert.deepEqual(lines.map((l) => [l.name, l.qty, l.at_delivery]), [['Coca-Cola', 168, 0], ['Fanta', 120, 46]],
+    'Coca-Cola: as 60 acabam antes; 22 x 7 = 154 -> 7 packs | Fanta: sobram 46; 154 - 46 = 108 -> 5 packs');
+});
+
+test('stock baixo: plano de hoje e amanhã, não chega até à próxima entrega, por nível; entregas diárias não contam', () => {
   const products = [
     P({ id: 1, name: 'Amêijoas', unit: 'kg', qty: 1 }),
     P({ id: 2, name: 'Arroz', unit: 'kg', qty: 9 }),
     P({ id: 3, name: 'Coca-Cola', unit: 'un', qty: 30, for_sale: 1, supplier_kind: 'encomenda' }),
     P({ id: 4, name: 'Pastel de nata', unit: 'un', qty: 0, for_sale: 1, supplier_kind: 'encomenda', delivery_mode: 'diario' }),
     P({ id: 5, name: 'Sal', unit: 'kg', track_mode: 'nivel', stock_level: 'pouco' }),
+    P({ id: 6, name: 'Fanta', unit: 'un', qty: 100, for_sale: 1, supplier_kind: 'encomenda' }),
+    P({ id: 7, name: 'Sprite', unit: 'un', qty: 10, for_sale: 1, supplier_kind: 'encomenda' }),
   ];
   const need2d = new Map([[1, { qty: 3, today: true }], [2, { qty: 4, today: false }]]);
-  const low = computeUrgentLow({ products, need2d, avgPerDay: new Map([[3, 20], [4, 60]]) });
-  assert.deepEqual(low.map((p) => [p.name, p.reason]), [['Amêijoas', 'plano'], ['Coca-Cola', 'vendas'], ['Sal', 'nivel']]);
+  // quarta 30/12: a próxima entrega é segunda 04/01 (5 dias)
+  const avgPerDay = new Map([[3, 20], [4, 60], [6, 15], [7, 4]]);
+  const low = computeUrgentLow({ products, need2d, avgPerDay, incoming: { 7: 48 }, today: '2026-12-30', nextDelivery: '2027-01-04' });
+  assert.deepEqual(low.map((p) => [p.name, p.reason]), [['Amêijoas', 'plano'], ['Coca-Cola', 'vendas'], ['Sal', 'nivel'], ['Sprite', 'vendas']],
+    'a Fanta (100 = 6,7 dias) chega; a Sprite (10 = 2,5 dias) não: o que está encomendado só chega na segunda');
   assert.equal(low[0].missing, 2);
   assert.equal(low[0].when, 'hoje e amanhã');
   assert.equal(low[1].days_left, 1.5);
+  assert.equal(low[1].runs_out, '2026-12-31', 'acaba ~quinta');
+  assert.equal(low[1].missing, 70, 'para comprar no supermercado: 20 x 5 - 30');
+  // à segunda, o que está a chegar (encomenda de sexta) conta
+  const mon = computeUrgentLow({ products: [products[6]], need2d: new Map(), avgPerDay, incoming: { 7: 48 }, today: '2027-01-04', nextDelivery: '2027-01-11' });
+  assert.equal(mon.length, 0);
 });
 
 // --- Estatísticas ---
 test('estatísticas: desperdício, esgotados e ordenação', () => {
   const s = summarizeProductStats([
-    { product_id: 1, name: 'Pastel', sold: 600, leftover: 0, days: 10, sellout_days: 10 },
-    { product_id: 2, name: 'Bola', sold: 100, leftover: 50, days: 10, sellout_days: 0 },
+    { product_id: 1, name: 'Pastel', sold: 600, leftover: 0, days: 10, sellout_days: 10, leftover_days: 0 },
+    { product_id: 2, name: 'Bola', sold: 100, leftover: 50, days: 10, sellout_days: 0, leftover_days: 8 },
+    { product_id: 4, name: 'Queque', sold: 100, leftover: 3, days: 10, sellout_days: 7, leftover_days: 3 },
     { product_id: 3, name: 'Novo', sold: 5, leftover: 0, days: 2, sellout_days: 2 },
   ]);
   assert.equal(s.top[0].name, 'Pastel');
   assert.equal(s.bottom[0].name, 'Novo');
-  assert.deepEqual(s.frequent_sellouts.map((p) => p.name), ['Pastel']); // 'Novo' tem poucos dias
-  assert.deepEqual(s.excess.map((p) => p.name), ['Bola']);
+  assert.deepEqual(s.frequent_sellouts.map((p) => p.name), ['Pastel', 'Queque']); // 'Novo' tem poucos dias
+  assert.deepEqual(s.excess.map((p) => p.name), ['Bola'], 'sobra em mais de metade dos dias (o Queque só em 3 de 10)');
+  assert.equal(s.excess[0].avg_leftover_per_day, 5);
   assert.equal(s.products.find((p) => p.name === 'Bola').waste_rate, 33.3);
 });
 

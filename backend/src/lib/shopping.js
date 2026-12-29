@@ -2,19 +2,20 @@
 // pela checklist, pelo Início e pelas Encomendas: todos veem a mesma conta).
 //
 //   lista de compras (supermercado) = o que o plano gasta de hoje até ao fim da semana - stock - já encomendado
-//   sugestão de encomenda (entrega à segunda) = até ao fim da semana seguinte; nos produtos de balcão, pelas vendas
+//   sugestão de encomenda (entrega à segunda) = da entrega até ao domingo seguinte, descontando o que vai haver
+//   nesse dia; nos produtos de balcão, pelas vendas
 //
 // Às 9h de cada dia sai do stock o que o plano desse dia usa (ver planConsumption.js). Por isso, depois das 9h,
 // o dia de hoje já não conta: o stock já o descontou.
 // Pedidos do gerente: compram-se mesmo que haja stock; substituem a linha calculada. Um pedido de um produto
-// de encomenda (faltou a meio da semana) também vai para a lista de compras.
-import { computeChecklist, computeLevelRestock, computeOrderSuggestions, computeUrgentLow, daysBetween, groupBySupplier, mondayOf, round3, sundayOf } from './logic.js';
+// de encomenda (faltou a meio da semana) também vai para a lista de compras, sempre no "Supermercado".
+import { computeChecklist, computeLevelRestock, computeOrderSuggestions, computeUrgentLow, daysBetween, groupBySupplier, mondayOf, nextMonday, round3, sundayOf } from './logic.js';
 import { addDays, entryDate, groupVersions, versionAt } from './recipeVersions.js';
 
 export async function loadProducts(q) {
   return q(
     `SELECT p.id, p.name, p.unit, p.qty, p.category, p.for_sale, p.supplier_id, s.name AS supplier_name, s.kind AS supplier_kind,
-            s.delivery_mode, p.track_mode, p.stock_level, p.unit_cost, p.pack_size, p.pack_name, p.daily_qty
+            s.delivery_mode, p.track_mode, p.stock_level, p.unit_cost, p.pack_size, p.pack_name, p.daily_qty, p.daily_price
        FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.track_mode <> 'sem_stock'`,
   );
 }
@@ -108,6 +109,8 @@ export async function openRequests(q) {
   );
 }
 
+const SUPERMARKET = { supplier_id: null, supplier_name: 'Supermercado', supplier_kind: 'compra' };
+
 // Lista de compras (supermercado) a partir de hoje
 export async function buildShopping(q, today, { withRequests = true } = {}) {
   const start = await firstOpenDay(q, today);
@@ -127,11 +130,13 @@ export async function buildShopping(q, today, { withRequests = true } = {}) {
       if (line) {
         line.request = req;
         if (req.qty != null) line.to_buy = req.qty;
+        Object.assign(line, SUPERMARKET);
       } else {
         (r.track_mode === 'nivel' ? restock : items).push({
           product_id: r.product_id, name: r.name, unit: r.unit, level: r.track_mode === 'nivel' ? r.stock_level : undefined,
           stock: Number(r.stock || 0), to_buy: req.qty, reason: 'pedido', request: req,
-          supplier_id: r.supplier_id ?? null, supplier_name: r.supplier_name ?? null, supplier_kind: r.supplier_kind ?? 'compra',
+          // Um pedido do gerente compra-se sempre no supermercado (o fornecedor habitual não vem a tempo)
+          ...SUPERMARKET,
         });
       }
     }
@@ -139,16 +144,20 @@ export async function buildShopping(q, today, { withRequests = true } = {}) {
   return { start, end, need, items, covered, restock, requests, products, incoming, has_plan: need.size > 0 };
 }
 
-// Sugestões de encomenda: até ao fim da semana seguinte (a encomenda faz-se à sexta e chega à segunda)
+// Sugestões de encomenda: a encomenda de sexta chega na segunda (delivery) e tem de durar até ao domingo
+// seguinte (end). O que o plano / as vendas gastam até lá sai do stock que há agora.
 export async function buildOrderSuggestions(q, today, { products, incoming } = {}) {
   const start = await firstOpenDay(q, today);
-  const end = addDays(sundayOf(today), 7);
-  const need = await needBetween(q, start, end);
+  const delivery = nextMonday(today);
+  const end = addDays(delivery, 6);
+  const need = await needBetween(q, delivery, end);
+  const needBefore = await needBetween(q, start, addDays(delivery, -1));
   products = products || (await loadProducts(q));
   incoming = incoming || (await incomingOrders(q));
   const avgPerDay = await avgSalesPerDay(q, today);
-  const lines = computeOrderSuggestions({ products, need, incoming, avgPerDay, rangeDays: daysBetween(start, end) + 1 });
-  return { start, end, lines, groups: groupBySupplier(lines) };
+  const daysBefore = daysBetween(today, delivery);
+  const lines = computeOrderSuggestions({ products, need, needBefore, incoming, avgPerDay, daysBefore, rangeDays: 7 });
+  return { start, delivery, end, lines, groups: groupBySupplier(lines) };
 }
 
 // Stock baixo urgente (hoje e amanhã)
@@ -165,18 +174,21 @@ export async function urgentLow(q, today, { products, incoming } = {}) {
   }
   products = products || (await loadProducts(q));
   const avgPerDay = await avgSalesPerDay(q, today);
-  return computeUrgentLow({ products, need2d, avgPerDay, incoming: incoming || {} });
+  return computeUrgentLow({ products, need2d, avgPerDay, incoming: incoming || {}, today, nextDelivery: nextMonday(today) });
 }
 
-// Entregas diárias combinadas (pão, bolos...) e o que já se confirmou hoje
+// Entregas diárias combinadas (pão, bolos...) e o que já se tratou hoje (received: quantidade; 0 = não chegou)
 export async function dailyDeliveries(q, today) {
   const rows = await q(
-    `SELECT p.id AS product_id, p.name, p.unit, p.daily_qty, s.id AS supplier_id, s.name AS supplier_name, d.qty AS received
-       FROM products p JOIN suppliers s ON s.id = p.supplier_id
+    `SELECT p.id AS product_id, p.name, p.unit, p.daily_qty, p.daily_price, s.id AS supplier_id, s.name AS supplier_name, d.qty AS received
+       FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
        LEFT JOIN daily_receipts d ON d.product_id = p.id AND d.receipt_date = ?
-      WHERE s.delivery_mode = 'diario' AND p.daily_qty > 0 AND p.track_mode = 'quantidade'
+      WHERE p.daily_qty > 0 AND p.track_mode = 'quantidade'
       ORDER BY s.name, p.name`,
     [today],
   );
-  return rows.map((r) => ({ ...r, daily_qty: Number(r.daily_qty), received: r.received == null ? null : Number(r.received) }));
+  return rows.map((r) => ({
+    ...r, daily_qty: Number(r.daily_qty), daily_price: r.daily_price == null ? null : Number(r.daily_price),
+    received: r.received == null ? null : Number(r.received),
+  }));
 }

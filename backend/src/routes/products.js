@@ -18,7 +18,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
   const today = () => todayStr(config.timezone);
 
-  // Stock baixo: o que não chega para hoje e amanhã (plano), menos de 2 dias de vendas, ou por nível pouco / acabou
+  // Stock baixo: o que não chega para hoje e amanhã (plano), não chega até à próxima entrega (vendas), ou por nível pouco / acabou
   const lowIds = async () => {
     const q = (sql, p) => db.query(sql, p);
     return new Set((await urgentLow(q, today())).map((p) => p.id));
@@ -117,6 +117,10 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const products = await loadProducts(q);
     const incoming = await incomingOrders(q);
     let low = await urgentLow(q, t, { products, incoming });
+    // Estado de cada produto do stock baixo: já pedido para a lista de compras (pedido do gerente)?
+    const reqs = await db.query('SELECT product_id, qty FROM shopping_requests WHERE done_at IS NULL');
+    const reqBy = new Map(reqs.map((x) => [x.product_id, x.qty == null ? null : Number(x.qty)]));
+    low = low.map((p) => (reqBy.has(p.id) ? { ...p, requested: { qty: reqBy.get(p.id) } } : p));
     if (onlyCompra) low = low.filter(isCompra);
     const shop = await buildShopping(q, t);
     const buy = [...shop.items, ...shop.restock].filter((l) => isCompra(l) || l.request);
@@ -138,6 +142,7 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
       to_buy_count: buy.length,
       to_order: sug.groups,
       to_order_count: sug.lines.length,
+      order_from: sug.delivery,
       order_until: sug.end,
       pending,
       arriving,
@@ -203,14 +208,15 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const forSale = trackMode === 'sem_stock' ? true : v.bool(b.for_sale);
     const salePrice = optQty(b.sale_price, 'preço de venda', { max: 10000 });
     const pack = packOf(b);
-    const dailyQty = optQty(b.daily_qty, 'entrega diária', { max: 100000 });
+    // A entrega diária combinada muda-se nas Encomendas; só se altera aqui se vier no pedido
+    const dailyQty = b.daily_qty === undefined ? undefined : optQty(b.daily_qty, 'entrega diária', { max: 100000 });
     const comps = componentsOf(b);
 
     await assertCanEdit(req, (sql, p2) => db.query(sql, p2), { productId: id, supplierId });
     await db.tx(async (q) => {
       const result = await q(
-        'UPDATE products SET name = ?, category = ?, unit = ?, supplier_id = ?, for_sale = ?, sale_price = ?, track_mode = ?, pack_size = ?, pack_name = ?, daily_qty = ? WHERE id = ?',
-        [name, category, unit, supplierId, forSale ? 1 : 0, salePrice, trackMode, pack.size, pack.name, dailyQty, id],
+        `UPDATE products SET name = ?, category = ?, unit = ?, supplier_id = ?, for_sale = ?, sale_price = ?, track_mode = ?, pack_size = ?, pack_name = ?${dailyQty === undefined ? '' : ', daily_qty = ?'} WHERE id = ?`,
+        [name, category, unit, supplierId, forSale ? 1 : 0, salePrice, trackMode, pack.size, pack.name, ...(dailyQty === undefined ? [] : [dailyQty]), id],
       );
       if (result.affectedRows === 0) throw notFound('Produto não encontrado');
       await saveComponents(q, id, comps);

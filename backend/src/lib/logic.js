@@ -102,15 +102,19 @@ export function computeLevelRestock({ products, incoming = {}, kind = 'compra' }
     .sort(bySupplierThenName);
 }
 
-// Sugestões de encomenda (fornecedores que entregam à segunda, com a encomenda feita à sexta):
-//  - produtos do plano: o que o plano gasta até ao fim da semana seguinte - stock - já encomendado;
-//  - produtos de balcão (bebidas, gelados...): vendas médias por dia x dias até ao fim da semana seguinte - stock;
+// Sugestões de encomenda (fornecedores que entregam à segunda, com a encomenda feita à sexta).
+// A encomenda só chega no dia da entrega: o que falta até lá não se resolve com ela (vê-se no Stock baixo).
+// Por isso conta-se o que vai haver nesse dia e pede-se o que falta para os dias seguintes (até à entrega seguinte):
+//  - produtos do plano: plano da entrega até ao domingo seguinte - (stock que sobra até à entrega + já encomendado);
+//  - produtos de balcão (bebidas, gelados...): vendas médias por dia x 7 - (stock que sobra até à entrega + já encomendado);
 //  - por nível: "pouco" / "acabou", sem quantidade.
-// Os fornecedores de todos os dias (pão, bolos) não entram: chegam sozinhos (ver as entregas diárias).
-export function computeOrderSuggestions({ products, need, incoming = {}, avgPerDay = new Map(), rangeDays = 7 }) {
+// needBefore = o que o plano gasta até à véspera da entrega | daysBefore = dias até à entrega
+// Os fornecedores de todos os dias (pão, bolos) e as entregas diárias combinadas não entram.
+export const isDaily = (p) => (p.delivery_mode ?? 'semanal') === 'diario' || Number(p.daily_qty) > 0;
+export function computeOrderSuggestions({ products, need, needBefore = new Map(), incoming = {}, avgPerDay = new Map(), daysBefore = 0, rangeDays = 7 }) {
   const out = [];
   for (const p of products) {
-    if (kindOf(p) !== 'encomenda' || (p.delivery_mode ?? 'semanal') !== 'semanal') continue;
+    if (kindOf(p) !== 'encomenda' || isDaily(p)) continue;
     if (isLevelProduct(p)) {
       if ((p.stock_level ?? 'ok') !== 'ok' && !Number(incoming[p.id] || 0)) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: null, level: p.stock_level, source: 'nivel', ...supplierOf(p) });
       continue;
@@ -120,16 +124,19 @@ export function computeOrderSuggestions({ products, need, incoming = {}, avgPerD
     const inc = round3(Number(incoming[p.id] || 0));
     const pack = { pack_size: p.pack_size == null ? null : Number(p.pack_size), pack_name: p.pack_name ?? null };
     const n = need.get(p.id);
-    if (n && n.qty > 0) {
-      const net = round3(n.qty - stock - inc);
-      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'plano', required: round3(n.qty), stock, incoming: inc, days: n.days, ...pack, ...supplierOf(p) });
+    const before = needBefore.get(p.id);
+    if ((n && n.qty > 0) || (before && before.qty > 0)) {
+      if (!n || !(n.qty > 0)) continue;
+      const atDelivery = round3(Math.max(0, stock - (before?.qty || 0)) + inc);
+      const net = round3(n.qty - atDelivery);
+      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'plano', required: round3(n.qty), stock, incoming: inc, at_delivery: atDelivery, days: n.days, ...pack, ...supplierOf(p) });
       continue;
     }
     const avg = Number(avgPerDay.get(p.id) || 0);
     if (Number(p.for_sale) === 1 && avg > 0) {
-      const target = avg * rangeDays;
-      const net = target - stock - inc;
-      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'vendas', per_week: Math.round(avg * 7), stock, incoming: inc, ...pack, ...supplierOf(p) });
+      const atDelivery = round3(Math.max(0, stock - avg * daysBefore) + inc);
+      const net = avg * rangeDays - atDelivery;
+      if (net > 0) out.push({ product_id: p.id, name: p.name, unit: p.unit, qty: roundUp(net, p.unit, p.pack_size), source: 'vendas', per_week: Math.round(avg * 7), stock, incoming: inc, at_delivery: Math.floor(atDelivery), ...pack, ...supplierOf(p) });
     }
   }
   return out.sort(bySupplierThenName);
@@ -148,17 +155,21 @@ export function groupBySupplier(lines) {
 
 // Stock baixo (urgente):
 //  - o plano de hoje (se ainda não saiu do stock) e de amanhã precisa de mais do que há;
-//  - produtos de balcão de entrega semanal com menos de 2 dias de vendas;
+//  - produtos de balcão de entrega semanal: o stock não chega até à próxima entrega (segunda).
+//    À segunda, o que está a chegar (encomenda de sexta) conta; nos outros dias só chega na entrega.
 //  - por nível: "pouco" / "acabou".
 // need2d: Map(product_id -> { qty, today: bool }) | avgPerDay: Map(product_id -> vendas médias por dia)
-export function computeUrgentLow({ products, need2d, avgPerDay = new Map(), incoming = {} }) {
+// today / nextDelivery: datas (AAAA-MM-DD); nextDelivery = a próxima segunda (daqui a 1 a 7 dias)
+export function computeUrgentLow({ products, need2d, avgPerDay = new Map(), incoming = {}, today = null, nextDelivery = null }) {
   const out = [];
+  const daysToDelivery = today && nextDelivery ? daysBetween(today, nextDelivery) : 2;
+  const deliveryToday = daysToDelivery === 7; // hoje é segunda: o que foi encomendado chega hoje
   for (const p of products) {
     if (isLevelProduct(p)) {
       if ((p.stock_level ?? 'ok') !== 'ok') out.push({ ...p, level: p.stock_level, reason: 'nivel' });
       continue;
     }
-    if (p.track_mode !== 'quantidade' || (p.delivery_mode ?? 'semanal') === 'diario') continue;
+    if (p.track_mode !== 'quantidade' || isDaily(p)) continue;
     const stock = Number(p.qty);
     const n = need2d.get(p.id);
     if (n && n.qty > 0) {
@@ -168,12 +179,28 @@ export function computeUrgentLow({ products, need2d, avgPerDay = new Map(), inco
       continue;
     }
     const avg = Number(avgPerDay.get(p.id) || 0);
-    if (Number(p.for_sale) === 1 && avg > 0 && stock < avg * 2) {
-      out.push({ ...p, level: null, reason: 'vendas', days_left: Math.round((stock / avg) * 10) / 10, incoming: Number(incoming[p.id] || 0) });
+    if (Number(p.for_sale) !== 1 || !(avg > 0)) continue;
+    const inc = Number(incoming[p.id] || 0);
+    const available = stock + (deliveryToday ? inc : 0);
+    const needed = avg * daysToDelivery;
+    if (available < needed) {
+      const daysLeft = Math.floor(available / avg);
+      out.push({
+        ...p, level: null, reason: 'vendas', incoming: inc,
+        days_left: Math.round((available / avg) * 10) / 10,
+        runs_out: today ? addDaysYmd(today, daysLeft) : null,
+        next_delivery: nextDelivery,
+        // para comprar no supermercado até à entrega (à unidade)
+        missing: roundUp(needed - available, p.unit),
+      });
     }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, 'pt'));
 }
+
+const addDaysYmd = (ymd, n) => new Date(parseYmd(ymd) + n * 86400000).toISOString().slice(0, 10);
+// Próxima entrega dos fornecedores semanais: a próxima segunda (à segunda, a da semana seguinte)
+export const nextMonday = (ymd) => addDaysYmd(mondayOf(ymd), 7);
 
 // ---------- Estatísticas de vendas ----------
 
@@ -195,6 +222,9 @@ export function summarizeProductStats(rows) {
       waste_rate: produced ? Math.round((leftover / produced) * 1000) / 10 : 0, // %
       sellout_days: selloutDays,
       sellout_rate: days ? Math.round((selloutDays / days) * 1000) / 10 : 0, // %
+      leftover_days: Number(r.leftover_days ?? 0),
+      leftover_rate: days ? Math.round((Number(r.leftover_days ?? 0) / days) * 1000) / 10 : 0, // % dos dias em que sobrou
+      avg_leftover_per_day: days ? Math.round((leftover / days) * 10) / 10 : 0,
       // "esgotou" e "dispensado" só fazem sentido nos produtos que chegam todos os dias (bolos, pão...)
       daily: r.daily === undefined ? true : Number(r.daily) === 1,
     };
@@ -207,8 +237,8 @@ export function summarizeProductStats(rows) {
     bottom: [...bySold].reverse().slice(0, 5),
     // esgotam com frequência: esgotou em >= 30% dos dias (mín. 5 dias de registo)
     frequent_sellouts: products.filter((p) => p.daily && p.days >= 5 && p.sellout_rate >= 30).sort((a, b) => b.sellout_rate - a.sellout_rate),
-    // dispensam-se muito: >= 20% do que chegou foi deitado fora
-    excess: products.filter((p) => p.daily && p.waste_rate >= 20).sort((a, b) => b.waste_rate - a.waste_rate),
+    // sobram muitas vezes: dispensou-se alguma coisa em mais de metade dos dias (mín. 5 dias de registo)
+    excess: products.filter((p) => p.daily && p.days >= 5 && p.leftover_rate > 50).sort((a, b) => b.avg_leftover_per_day - a.avg_leftover_per_day),
   };
 }
 

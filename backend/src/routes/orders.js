@@ -15,25 +15,64 @@ export default function orderRoutes({ db, config, audit, requirePerm }) {
   const r = Router();
   const today = () => todayStr(config?.timezone);
 
-  // Entregas diárias (pão, bolos...): a quantidade combinada aparece todos os dias em "A chegar";
-  // o gerente confirma que chegou (pode corrigir a quantidade) e entra no stock.
+  // Entregas diárias (pão, bolos...): combinam-se como uma encomenda "todos os dias" (produto, quantidade e preço).
+  // A quantidade combinada aparece todos os dias em "A chegar"; o gerente confirma que chegou e entra no stock
+  // com o preço combinado (conta no custo médio e no gasto por fornecedor). "Não chegou" fica registado com 0.
   r.get('/deliveries/today', requirePerm('orders:read'), ah(async (req, res) => {
     res.json({ date: today(), rows: await dailyDeliveries((sql, p) => db.query(sql, p), today()) });
   }));
 
   r.post('/deliveries/today', requirePerm('orders:update'), ah(async (req, res) => {
     const productId = v.id(req.body?.product_id, 'produto');
-    const qty = v.quantity(req.body?.qty, 'quantidade', { allowZero: true, max: 100000 });
+    const missed = req.body?.missed === true;
     const day = today();
+    let qty = 0;
     await db.tx(async (q) => {
-      const p = await q("SELECT p.name FROM products p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ? AND s.delivery_mode = 'diario'", [productId]);
-      if (!p.length) throw new HttpError(400, 'Este produto não tem entrega diária');
-      const ins = await q('INSERT IGNORE INTO daily_receipts (product_id, receipt_date, qty, username) VALUES (?, ?, ?, ?)', [productId, day, qty, req.user.username]);
-      if (!ins.affectedRows) throw new HttpError(409, `${p[0].name}: a entrega de hoje já foi confirmada`);
-      if (qty > 0) await applyStockMovement(q, { productId, type: 'entrada', qty, note: 'Entrega diária', user: req.user });
+      const rows = await q("SELECT name, qty, unit_cost, daily_qty, daily_price FROM products WHERE id = ? AND daily_qty > 0 AND track_mode = 'quantidade' FOR UPDATE", [productId]);
+      if (!rows.length) throw new HttpError(400, 'Este produto não tem entrega diária combinada');
+      const p = rows[0];
+      qty = missed ? 0 : Number(p.daily_qty);
+      const price = missed || p.daily_price == null ? null : Number(p.daily_price);
+      const ins = await q('INSERT IGNORE INTO daily_receipts (product_id, receipt_date, qty, unit_price, username) VALUES (?, ?, ?, ?, ?)', [productId, day, qty, price, req.user.username]);
+      if (!ins.affectedRows) throw new HttpError(409, `${p.name}: a entrega de hoje já foi tratada`);
+      if (qty > 0) {
+        if (price !== null) await q('UPDATE products SET unit_cost = ? WHERE id = ?', [weightedAvgCost(p.unit_cost, Number(p.qty), qty, price), productId]);
+        await applyStockMovement(q, { productId, type: 'entrada', qty, note: 'Entrega diária', user: req.user });
+      }
     });
-    await audit(req, 'entrega_diaria', 'product', productId, String(qty));
-    res.status(201).json({ ok: true });
+    await audit(req, 'entrega_diaria', 'product', productId, missed ? 'não chegou' : String(qty));
+    res.status(201).json({ ok: true, qty });
+  }));
+
+  // Histórico das entregas diárias (chegou / não chegou), dos últimos dias
+  r.get('/deliveries/history', requirePerm('orders:read'), ah(async (req, res) => {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 120);
+    const rows = await db.query(
+      `SELECT d.product_id, d.receipt_date, d.qty, d.unit_price, d.username, d.created_at, p.name, p.unit, s.name AS supplier_name
+         FROM daily_receipts d JOIN products p ON p.id = d.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE d.receipt_date >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        ORDER BY d.receipt_date DESC, d.created_at DESC LIMIT 500`,
+      [days],
+    );
+    res.json(rows.map((x) => ({ ...x, qty: Number(x.qty), unit_price: x.unit_price == null ? null : Number(x.unit_price) })));
+  }));
+
+  // Combinar / mudar / parar uma entrega diária (qty vazia ou 0 = parar)
+  r.put('/deliveries/daily/:productId', requirePerm('orders:create'), ah(async (req, res) => {
+    const productId = v.id(req.params.productId, 'produto');
+    const b = req.body || {};
+    const stop = b.qty === null || b.qty === undefined || b.qty === '' || Number(b.qty) === 0;
+    const qty = stop ? null : v.quantity(b.qty, 'quantidade por dia', { max: 100000 });
+    const price = stop || b.unit_price === undefined || b.unit_price === null || b.unit_price === ''
+      ? null : v.quantity(b.unit_price, 'preço por unidade', { allowZero: true, max: 1000 });
+    const rows = await db.query(
+      'SELECT p.name, p.track_mode, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
+    if (!rows.length) throw notFound('Produto não encontrado');
+    if (!stop && rows[0].track_mode !== 'quantidade') throw new HttpError(400, `${rows[0].name}: só produtos contados por quantidade podem ter entrega diária`);
+    if (!stop && (rows[0].kind || 'compra') === 'compra') throw new HttpError(400, `${rows[0].name}: é de compra no supermercado; escolha um fornecedor que entregue`);
+    await db.query('UPDATE products SET daily_qty = ?, daily_price = ? WHERE id = ?', [qty, price, productId]);
+    await audit(req, stop ? 'parar_entrega_diaria' : 'combinar_entrega_diaria', 'product', productId, stop ? null : `${qty} por dia${price !== null ? ` a ${price}` : ''}`);
+    res.json({ ok: true });
   }));
 
   r.get('/orders', requirePerm('orders:read'), ah(async (req, res) => {
@@ -93,6 +132,16 @@ export default function orderRoutes({ db, config, audit, requirePerm }) {
     });
     await audit(req, 'criar_encomendas', 'order', ids.join(','), `${ids.length} itens`);
     res.status(201).json({ ids });
+  }));
+
+  // Nota de uma encomenda (ex.: "Para as tostas"): o gerente pode mudar enquanto não chegou
+  r.patch('/orders/:id/note', requirePerm('orders:create'), ah(async (req, res) => {
+    const id = v.id(req.params.id);
+    const note = v.str(req.body?.note, 'nota', { max: 255, optional: true });
+    const result = await db.query("UPDATE orders SET note = ? WHERE id = ? AND status IN ('pendente', 'encomendado')", [note || null, id]);
+    if (result.affectedRows === 0) throw notFound('Encomenda não encontrada ou já fechada');
+    await audit(req, 'nota_encomenda', 'order', id, note || '');
+    res.json({ ok: true });
   }));
 
   // pendente -> encomendado -> recebido (ou cancelado). Ao receber, entra no stock.

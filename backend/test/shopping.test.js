@@ -63,10 +63,11 @@ test('pedido do gerente: substitui a linha do mesmo produto ou acrescenta uma no
   assert.equal(azeite[0].request.note, 'para o fim de semana');
   assert.equal(s.restock.find((i) => i.name === 'Salsa').to_buy, 2, 'por nível: o pedido dá a quantidade');
   assert.equal(s.items.find((i) => i.name === 'Manteiga').reason, 'pedido', 'há stock, mas o gerente pediu');
-  assert.equal(s.items.find((i) => i.name === 'Carne de vaca').supplier_kind, 'encomenda', 'produto de encomenda pedido pelo gerente');
+  assert.equal(s.items.find((i) => i.name === 'Carne de vaca').supplier_name, 'Supermercado', 'pedido do gerente: sempre no supermercado');
+  assert.equal(azeite[0].supplier_name, 'Supermercado');
 });
 
-test('sugestões de encomenda: até ao fim da semana seguinte; bebidas pelas vendas das últimas 4 semanas', async () => {
+test('sugestões de encomenda: da entrega (segunda) ao domingo seguinte, descontando o que vai haver nesse dia', async () => {
   const enc = { supplier_kind: 'encomenda', supplier_id: 3, supplier_name: 'Talho' };
   const products = [
     P({ id: 1, name: 'Carne de vaca', unit: 'kg', qty: 3, ...enc }),
@@ -74,11 +75,13 @@ test('sugestões de encomenda: até ao fim da semana seguinte; bebidas pelas ven
   ];
   const entries = [E('2026-12-21', 5, 7, 10), E('2026-12-28', 1, 7, 20)];
   const s = await buildOrderSuggestions(fakeQ({ products, entries, items: [I(7, 1, 0.2)], sales: [{ product_id: 2, sold: 28 * 68 }] }), '2026-12-23');
+  assert.equal(s.delivery, '2026-12-28');
   assert.equal(s.end, '2027-01-03');
   const by = Object.fromEntries(s.lines.map((l) => [l.name, l]));
-  assert.equal(by['Carne de vaca'].qty, 3, 'sexta 2 kg + segunda seguinte 4 kg - 3 em stock');
-  assert.deepEqual(by['Carne de vaca'].days.map((d) => d.date), ['2026-12-25', '2026-12-28']);
-  assert.equal(by['Super Bock 33 cl'].qty, 720, '68 por dia x 12 dias - 100 = 716 -> 30 grades');
+  assert.equal(by['Carne de vaca'].qty, 3, 'segunda 4 kg - (3 em stock - 2 de sexta = 1 que sobra)');
+  assert.deepEqual(by['Carne de vaca'].days.map((d) => d.date), ['2026-12-28']);
+  assert.equal(by['Super Bock 33 cl'].qty, 480, 'as 100 acabam antes de segunda; 68 x 7 = 476 -> 20 grades');
+  assert.equal(by['Super Bock 33 cl'].at_delivery, 0);
 });
 
 test('stock baixo (urgente): plano de hoje e amanhã; por nível', async () => {
