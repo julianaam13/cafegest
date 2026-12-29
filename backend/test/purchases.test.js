@@ -13,6 +13,10 @@ const handler = (sql, params) => {
   }
   if (/SELECT p.name, p.unit, p.track_mode, p.qty, p.unit_cost, s.kind FROM products p/.test(sql)) return products[params[0]] ? [products[params[0]]] : [];
   if (/SELECT qty FROM products WHERE id = \? FOR UPDATE/.test(sql)) return products[params[0]] ? [{ qty: products[params[0]].qty }] : [];
+  if (/FROM device_sessions WHERE token_prefix IN/.test(sql)) {
+    // aaaa1111: telemóvel ativo; dead0000: acesso terminado; outro qualquer: não existe
+    return params.filter((p) => p === 'aaaa1111' || p === 'dead0000').map((p) => ({ token_prefix: p, dead: p === 'dead0000' ? 1 : 0 }));
+  }
   if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
   return [];
 };
@@ -114,4 +118,19 @@ test('preço fora do normal: a compra NÃO entra e volta para corrigir ou confir
   assert.equal(movements().length, before + 1);
   const upd = app.db.calls.filter((c) => c.sql.startsWith('UPDATE products SET unit_cost')).pop();
   assert.equal(upd.params[0], 2.75, '(5x2 + 5x3,5) / 10');
+});
+
+test('compras feitas num telemóvel cujo acesso foi terminado não entram (nem com outra sessão válida)', async () => {
+  reset();
+  const before = movements().length;
+  const r = await buy([
+    { op_id: 'op-dddddddd-1', product_id: 1, qty: 2, unit_price: 3, device: 'dead0000' }, // terminado
+    { op_id: 'op-dddddddd-2', product_id: 1, qty: 1, device: 'ffff9999' }, // telemóvel que não existe
+    { op_id: 'op-dddddddd-3', product_id: 1, qty: 1, device: 'aaaa1111' }, // ativo: entra
+  ], tokenFor(1)); // até com a sessão do gerente
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.results.map((x) => x.status), ['revoked', 'revoked', 'applied']);
+  assert.equal(movements().length - before, 1, 'só a do telemóvel ativo mexe no stock');
+  assert.ok(!seen.has('op-dddddddd-1'), 'nem fica registada como feita');
+  assert.ok(!app.db.calls.some((c) => c.sql.startsWith('INSERT INTO price_log') && c.params.includes('op-dddddddd-1')), 'o preço não é registado');
 });

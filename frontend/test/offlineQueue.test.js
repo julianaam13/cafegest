@@ -103,3 +103,18 @@ test('preço fora do normal (needs_confirm / rejected): sai da fila e fica "por 
   assert.deepEqual(q.review().map((x) => x.product_id), [2]);
   assert.equal(q.pending()[0].confirm_price, true);
 });
+
+test('telemóvel com o acesso terminado: as compras da checklist sem login não se enviam nem entram depois', async () => {
+  const q = createQueue(memory(), seq());
+  q.add({ ...item(1), device: 'aaaa1111' }); q.add({ ...item(2) }); // a 2.ª foi feita com sessão normal
+  let sent;
+  const r = await q.flush(async (list) => { sent = list; return { results: [{ op_id: list[0].op_id, status: 'revoked' }, { op_id: list[1].op_id, status: 'applied' }] }; });
+  assert.equal(sent[0].device, 'aaaa1111', 'o identificador do telemóvel vai com a compra');
+  assert.deepEqual(r.revoked.map((o) => o.product_id), [1]);
+  assert.equal(q.pending().length, 0, 'a recusada sai da fila (não se tenta outra vez)');
+  assert.equal(q.failed().length, 0);
+  // descartar ao saber que o acesso foi terminado (antes de enviar)
+  q.add({ ...item(3), device: 'aaaa1111' }); q.add({ ...item(4) });
+  assert.deepEqual(q.discardDevice().map((o) => o.product_id), [3]);
+  assert.deepEqual(q.pending().map((o) => o.product_id), [4]);
+});

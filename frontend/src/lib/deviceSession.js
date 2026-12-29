@@ -16,3 +16,9 @@ export function saveDevice(data, storage = globalThis.localStorage) {
 export function clearDevice(storage = globalThis.localStorage) {
   try { storage.removeItem(KEY); } catch { /* ignora */ }
 }
+
+// Identificador público do telemóvel (os 8 caracteres do token que o servidor também guarda; não dá acesso)
+export function deviceTag(storage = globalThis.localStorage) {
+  const d = getDevice(storage);
+  return d ? d.token.split('_')[1] : null;
+}

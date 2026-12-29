@@ -144,6 +144,7 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 | Checklist: desativar no telemóvel sem rede | segurança | apaga o acesso e volta ao início de sessão | E2E `fase7` |
 | Checklist sem ligação ao servidor há mais de 12 h | segurança | não abre até haver ligação | E2E `fase7` |
 | Acesso terminado enquanto estava sem rede | segurança | bloqueia logo que volta a rede | E2E `fase7` |
+| Compras feitas sem rede num telemóvel cujo acesso foi terminado | segurança / recuperação | não entram (stock e preço iguais), saem da fila, aviso com o que não foi registado; recusadas também se reenviadas com a palavra-passe; ficam no registo de atividade | `purchases.test.js`, `offlineQueue.test.js`, E2E `fase7` |
 | Stock baixo depois de "Comprar no supermercado" | normal | aviso a verde; a linha mostra "na lista · 94 un" | E2E `fase7` |
 | Nova encomenda de um produto que já tem encomenda aberta | limite | aviso com o que já está encomendado | E2E `fase7` |
 | Nota de uma encomenda | normal | muda-se no ⋯ e aparece no Início | E2E `fase7` |

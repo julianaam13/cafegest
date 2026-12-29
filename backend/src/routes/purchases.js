@@ -11,6 +11,7 @@ import { PRICE_MAX_UNIT, checkPrice, recentPrices } from '../lib/pricing.js';
 // o servidor reconhece o op_id e NÃO volta a somar ao stock (sem duplicados, mesmo com falhas a meio).
 export const PRICE_LIMIT = PRICE_MAX_UNIT;
 const OP_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const DEVICE_PREFIX = /^[0-9a-f]{8}$/;
 
 export default function purchaseRoutes({ db, audit, requirePerm }) {
   const r = Router();
@@ -59,11 +60,30 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
         qty: v.quantity(x.qty, `compra ${i + 1}: quantidade`),
         unit_price: raw === undefined || raw === null || raw === '' ? null : v.quantity(raw, `compra ${i + 1}: preço`, { allowZero: true, max: 100000 }),
         confirm_price: x.confirm_price === true,
+        // Compra feita na checklist sem login (modo telemóvel): leva o identificador desse telemóvel
+        device: typeof x.device === 'string' && DEVICE_PREFIX.test(x.device) ? x.device : null,
       };
     });
 
+    // Telemóveis cujas compras chegam agora: se o acesso foi terminado (ou expirou), essas compras não entram,
+    // mesmo que cheguem com outra sessão válida (ex.: alguém iniciou sessão com a palavra-passe e reenviou).
+    const devices = [...new Set(ops.map((o) => o.device).filter(Boolean))];
+    const blocked = new Set();
+    if (devices.length) {
+      const rows = await db.query(
+        `SELECT token_prefix, (revoked_at IS NOT NULL OR expires_at <= NOW()) AS dead FROM device_sessions WHERE token_prefix IN (${devices.map(() => '?').join(', ')})`,
+        devices,
+      );
+      const known = new Map(rows.map((x) => [x.token_prefix, Number(x.dead) === 1]));
+      for (const d of devices) if (!known.has(d) || known.get(d)) blocked.add(d);
+    }
+
     const results = [];
     for (const op of ops) {
+      if (op.device && blocked.has(op.device)) {
+        results.push({ op_id: op.op_id, status: 'revoked', error: 'Feita na checklist de um telemóvel cujo acesso foi terminado: não foi registada.' });
+        continue;
+      }
       try {
         let reasons = null;
         const status = await db.tx(async (q) => {
@@ -112,7 +132,7 @@ export default function purchaseRoutes({ db, audit, requirePerm }) {
 
     const n = (s) => results.filter((x) => x.status === s).length;
     await audit(req, 'compras_checklist', 'shopping', null,
-      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('needs_confirm') + n('rejected')} com preço por rever, ${n('error')} com erro`);
+      `${n('applied')} aplicadas, ${n('duplicate')} repetidas, ${n('needs_confirm') + n('rejected')} com preço por rever, ${n('revoked')} de telemóvel terminado, ${n('error')} com erro`);
     res.json({ results });
   }));
 

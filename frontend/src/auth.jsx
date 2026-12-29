@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, failureKind, getToken, setToken, setUnauthorizedHandler } from './api.js';
 import { clearDevice, getDevice, saveDevice } from './lib/deviceSession.js';
-import { clearSnapshots } from './lib/offlineQueue.js';
+import { clearSnapshots, createQueue } from './lib/offlineQueue.js';
+import { fmtQty } from './lib/units.js';
 
 // Cópia da sessão (utilizador e permissões, sem custos nem palavras-passe) para sobreviver a um F5 sem rede.
 // Vive em sessionStorage, tal como o token: desaparece ao fechar o separador.
@@ -13,6 +14,10 @@ const writeSession = (s) => { try { s ? sessionStorage.setItem(SESSION_KEY, JSON
 const CHECKLIST_PERMS = ['shopping:read', 'stock:write'];
 const deviceSession = (d) => ({ user: d.user || { name: 'Gestor de stock', role: 'funcionario' }, permissions: CHECKLIST_PERMS, scope: 'checklist' });
 const REVOKED = 'O acesso à checklist neste telemóvel foi terminado. Inicie sessão com a palavra-passe.';
+// Compras feitas na checklist sem login que ainda não tinham chegado ao servidor: não são registadas
+export const droppedText = (list) => (list.length
+  ? ` ${list.length === 1 ? '1 compra feita' : `${list.length} compras feitas`} sem ligação depois de o acesso ser terminado não ${list.length === 1 ? 'foi registada' : 'foram registadas'} (o stock e os preços não mudaram): ${list.map((o) => `${o.name} ${fmtQty(o.qty, o.unit)}`).join(', ')}.`
+  : '');
 const DEACTIVATED = 'A checklist foi desativada neste telemóvel.';
 // Sem falar com o servidor há mais de 12 h (sem rede / sem Tailscale): a checklist deixa de abrir até voltar a ligação.
 // Assim um telemóvel perdido não fica com a lista aberta durante dias, mesmo que o gerente o termine sem ele ter rede.
@@ -69,11 +74,12 @@ export function AuthProvider({ children }) {
         return true;
       } catch (e) {
         if (!failureKind(e)) { // o servidor respondeu "não": foi terminado pelo gerente ou expirou
+          const dropped = createQueue(window.localStorage).discardDevice();
           forgetDevice();
           setToken(null);
           sessionRef.current = null;
           setSession(null);
-          setNotice(REVOKED);
+          setNotice(REVOKED + droppedText(dropped));
         } else if (stale) { // sem rede há demasiado tempo: não abre
           setToken(null);
           sessionRef.current = null;

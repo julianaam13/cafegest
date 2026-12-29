@@ -92,7 +92,7 @@ ficou por comprar continua lá.
   vários telemóveis. O gerente vê e termina cada um em **Administração → Checklist em telemóveis**: no próximo contacto
   com o servidor o telemóvel apaga o acesso e a lista guardada (com a app aberta confirma a cada 30 s, ao voltar à app e logo
   que volta a rede). Sem falar com o servidor há **mais de 12 horas** (sem rede / sem Tailscale), a checklist deixa de abrir
-  até haver ligação. *Desativar neste telemóvel* funciona mesmo sem rede. Mudar ou repor a palavra-passe do stock também termina todos.
+  até haver ligação. *Desativar neste telemóvel* funciona mesmo sem rede. As compras feitas na checklist sem login levam o identificador do telemóvel: se o acesso tiver sido terminado, **não entram** (nem se alguém iniciar sessão com a palavra-passe e as reenviar) e o telemóvel avisa quais não foram registadas. Mudar ou repor a palavra-passe do stock também termina todos.
 - **Preço fora do normal** (ver *Compras, encomendas e preços*): a checklist avisa logo, mesmo sem rede (leva o último
   preço de cada produto). Recusado → corrigir na linha; fora do normal → **Está certo** / **Corrigir**. Se o servidor ainda
   assim o estranhar ao sincronizar, a compra não entra no stock e aparece em **Preços para rever**.

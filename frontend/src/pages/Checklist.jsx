@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { failureKind, get, post } from '../api.js';
-import { useAuth } from '../auth.jsx';
+import { droppedText, useAuth } from '../auth.jsx';
+import { deviceTag } from '../lib/deviceSession.js';
 import { Alert, Badge, PageHead, Toolbar, fmtEur, fmtNum, mondayOf, todayLocal, useStored, Notice } from '../ui.jsx';
 import { createQueue, loadSnapshot, saveSnapshot } from '../lib/offlineQueue.js';
 import { displayUnit, fmtQty, toBase } from '../lib/units.js';
@@ -60,6 +61,7 @@ export default function Checklist() {
     if (!queue.pending().length) return;
     const r = await queue.flush((purchases) => post('/shopping-list/purchases', { purchases }));
     refreshQueue();
+    if (r.revoked?.length) { setMsg(''); setError(droppedText(r.revoked).trim()); }
     if (r.sent && (r.applied || r.duplicate)) {
       setMsg(`${r.applied + r.duplicate} compra(s) registada(s) no stock.`);
       await load();
@@ -136,6 +138,8 @@ export default function Checklist() {
         qty: toBase(toNum(m.qty), m.f), // grava sempre em kg / l / un
         unit_price: String(m.price).trim() === '' ? null : toNum(m.price),
         confirm_price: force,
+        // na checklist sem login, cada compra leva o identificador deste telemóvel (se o acesso for terminado, não entra)
+        device: checklistOnly ? deviceTag() : null,
       });
     }
     setMarks((m) => { const n = { ...m }; for (const l of marked) delete n[l.key]; return n; });
