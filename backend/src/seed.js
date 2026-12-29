@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { todayStr } from './lib/http.js';
-import { mondayOf } from './lib/logic.js';
+import { daysBetween, mondayOf } from './lib/logic.js';
 import { DAILY, EVERY_DAY, PLAN, PRODUCTS, RECIPES, SEASONAL, SUPPLIERS, kindOf, needForDays } from './demoData.js';
 
 // Utilizadores e dados de demonstração. É idempotente: só insere o que ainda não existe.
@@ -78,18 +78,26 @@ async function seedDemoData(db, config, logger) {
     }
 
     const pid = {};
+    const SUP_WEEKLY = new Set(SUPPLIERS.filter((x) => x[5] === 'encomenda' && x[6] === 'semanal').map((x) => x[0]));
+    const SHORT = new Set(['Super Bock 33 cl', 'Coca-Cola lata 33 cl']);
+    const daysToDelivery = daysBetween(today, addDays(week, 7));
     for (const [name, cat, unit, stock, supplier, cost, x = {}] of PRODUCTS) {
       const level = !!x.level;
       const track = x.made ? 'sem_stock' : level ? 'nivel' : 'quantidade';
       // stock { plan: f }: f vezes o que o plano ainda precisa até ao fim da semana
       let qty = typeof stock === 'object' ? ((stock.thisWeek ? thisWeekNeed : restNeed).get(name) || 0) * stock.plan : stock;
+      // Balcão (bebidas, gelados...) com entrega semanal: dá até à próxima entrega (segunda), com folga;
+      // a Super Bock e a Coca-Cola ficam curtas, para o Stock baixo ter exemplos.
+      if (x.sale && !x.daily && !x.made && SUP_WEEKLY.has(supplier)) {
+        qty = x.sale.perDay * (SHORT.has(name) ? 1.5 : daysToDelivery * 1.3 + 1);
+      }
       qty = unit === 'un' ? Math.round(qty) : Math.round(qty * 10) / 10;
       if (level || x.made) qty = 0;
       const r = await q(
-        `INSERT INTO products (name, category, unit, qty, supplier_id, for_sale, sale_price, track_mode, unit_cost, pack_size, pack_name, daily_qty)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO products (name, category, unit, qty, supplier_id, for_sale, sale_price, track_mode, unit_cost, pack_size, pack_name, daily_qty, daily_price)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [name, cat, unit, qty, supplier ? sup[supplier] : null, x.sale ? 1 : 0, x.sale?.price ?? null, track, cost,
-          x.pack?.[0] ?? null, x.pack?.[1] ?? null, x.daily ?? null],
+          x.pack?.[0] ?? null, x.pack?.[1] ?? null, x.daily ?? null, x.daily ? cost : null],
       );
       pid[name] = r.insertId;
       if (typeof x.level === 'string') await q('UPDATE products SET stock_level = ? WHERE id = ?', [x.level, r.insertId]);
@@ -131,19 +139,25 @@ async function seedDemoData(db, config, logger) {
     }
 
     // Vendas ao balcão dos últimos 60 dias (reproduzíveis). O histórico não mexe no stock.
-    // Entregas diárias: recebe-se a quantidade combinada e às vezes dispensa-se alguma coisa.
+    // Entregas diárias: chega a quantidade combinada; a procura anda à volta de 75% dela (às vezes esgota,
+    // às vezes sobra e parte dispensa-se). Alguns produtos esgotam quase sempre e outros sobram quase sempre,
+    // para as estatísticas terem exemplos. qty_received = o que havia nesse dia (esgotou = vendeu tudo).
     const rand = mulberry32(2026);
     const weekdayFactor = [0.9, 0.9, 0.95, 1.0, 1.1, 1.4, 1.3]; // seg..dom
+    const SELLS_OUT = new Set(['Broa de milho', 'Éclair', 'Pão de Deus', 'Rissol de camarão']);
+    const LEFT_OVER = new Set(['Queque', 'Palmier', 'Lanche Salsicha', 'Croissant']);
     const forSale = PRODUCTS.filter((p) => p[6]?.sale);
     for (let d = 60; d >= 1; d--) {
       const date = addDays(today, -d);
       const dow = dowOf(date) - 1;
       for (const [name, , , , , , x] of forSale) {
         const per = x.sale.perDay;
-        const demand = Math.max(0, Math.round(per * weekdayFactor[dow] * (0.6 + rand() * 0.8)));
+        const fit = !x.daily ? 1 : SELLS_OUT.has(name) ? 1.3 : LEFT_OVER.has(name) ? 0.6 : 0.72;
+        const demand = Math.max(0, Math.round(per * fit * weekdayFactor[dow] * (0.6 + rand() * 0.8)));
         if (x.daily) {
           const sold = Math.min(x.daily, demand);
-          const dispensed = Math.min(x.daily - sold, rand() < 0.3 ? Math.round(rand() * x.daily * 0.15) : 0);
+          const left = x.daily - sold;
+          const dispensed = left > 0 && rand() < (LEFT_OVER.has(name) ? 0.95 : 0.35) ? left : 0;
           await q('INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, ?, ?)', [pid[name], date, sold, dispensed, x.daily]);
         } else {
           await q('INSERT INTO sales (product_id, sale_date, qty_sold, qty_leftover, qty_received) VALUES (?, ?, ?, 0, NULL)', [pid[name], date, demand]);

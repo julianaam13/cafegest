@@ -23,7 +23,7 @@ CREATE TABLE suppliers (
   phone          VARCHAR(30)  NULL,
   email          VARCHAR(120) NULL,
   delivery_days  VARCHAR(100) NULL,   -- ex.: "Seg, Qua, Sex"
-  delivery_hours VARCHAR(50)  NULL,   -- ex.: "07:00-09:00"
+  delivery_hours VARCHAR(200) NULL,   -- ex.: "07:00-09:00" ou por dia: "Seg 07:00-09:00; Sáb 08:00-10:00"
   notes          VARCHAR(255) NULL,
   kind           ENUM('encomenda','compra') NOT NULL DEFAULT 'encomenda',  -- encomenda: o gerente encomenda; compra: vai-se comprar à loja (checklist)
   delivery_mode  ENUM('semanal','diario') NOT NULL DEFAULT 'semanal'      -- semanal: encomenda-se à sexta e chega à segunda; diario: entrega todos os dias
@@ -43,6 +43,7 @@ CREATE TABLE products (
   pack_size   DECIMAL(10,3) NULL,                -- embalagem do fornecedor (ex.: 24 garrafas numa grade); o stock conta unidades
   pack_name   VARCHAR(20)  NULL,                 -- nome da embalagem (grade, pack, caixa)
   daily_qty   DECIMAL(10,3) NULL,                -- entrega diária combinada (pão, bolos...): aparece todos os dias em "A chegar"
+  daily_price DECIMAL(10,4) NULL,                -- preço por unidade combinado nessa entrega diária
   supplier_id INT UNSIGNED NULL,
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -212,7 +213,8 @@ CREATE TABLE plan_consumption (
 CREATE TABLE daily_receipts (
   product_id   INT UNSIGNED NOT NULL,
   receipt_date DATE NOT NULL,
-  qty          DECIMAL(10,3) NOT NULL,
+  qty          DECIMAL(10,3) NOT NULL,             -- 0 = não chegou
+  unit_price   DECIMAL(10,4) NULL,                 -- preço combinado (conta no gasto por fornecedor)
   username     VARCHAR(50) NULL,
   created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (product_id, receipt_date),

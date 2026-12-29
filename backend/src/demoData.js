@@ -90,7 +90,7 @@ export const PRODUCTS = [
   ['Tripas', 'Carnes', 'kg', week(1.1), TAL, 4.5],
   ['Peru', 'Carnes', 'kg', week(1.1), TAL, 6.9],
   // Padaria (entrega todos os dias). O pão e o pão de forma são para as sandes, tostas e torradas.
-  ['Pão', 'Padaria', 'kg', 0.4, 'Padaria', 2.8, { daily: 1 }],
+  ['Pão', 'Padaria', 'un', 10, 'Padaria', 0.15, { daily: 40 }],
   ['Pão de forma fatiado', 'Padaria', 'kg', 0.5, 'Padaria', 3, { daily: 3 }],
   ['Broa de milho', 'Padaria', 'un', 1, 'Padaria', 1.8, sale(2.8, 4, { daily: 4 })],
   ['Broa escura', 'Padaria', 'un', 1, 'Padaria', 2, sale(3, 3, { daily: 3 })],
@@ -136,9 +136,9 @@ export const PRODUCTS = [
   // Feitos no café: não têm stock próprio; cada venda gasta os ingredientes
   ['Tosta mista', 'Feitos no café', 'un', 0, null, null, sale(3, 25, { made: [['Pão de forma fatiado', 0.07], ['Fiambre (bloco)', 0.02], ['Queijo fatiado', 0.02], ['Manteiga', 0.005]] })],
   ['Torrada', 'Feitos no café', 'un', 0, null, null, sale(2.4, 20, { made: [['Pão de forma fatiado', 0.07], ['Manteiga', 0.015]] })],
-  ['Sandes mista', 'Feitos no café', 'un', 0, null, null, sale(2.5, 12, { made: [['Pão', 0.06], ['Fiambre (bloco)', 0.02], ['Queijo fatiado', 0.02]] })],
-  ['Sandes de fiambre', 'Feitos no café', 'un', 0, null, null, sale(2, 6, { made: [['Pão', 0.06], ['Fiambre (bloco)', 0.03]] })],
-  ['Sandes de queijo', 'Feitos no café', 'un', 0, null, null, sale(2, 5, { made: [['Pão', 0.06], ['Queijo fatiado', 0.03]] })],
+  ['Sandes mista', 'Feitos no café', 'un', 0, null, null, sale(2.5, 12, { made: [['Pão', 1], ['Fiambre (bloco)', 0.02], ['Queijo fatiado', 0.02]] })],
+  ['Sandes de fiambre', 'Feitos no café', 'un', 0, null, null, sale(2, 6, { made: [['Pão', 1], ['Fiambre (bloco)', 0.03]] })],
+  ['Sandes de queijo', 'Feitos no café', 'un', 0, null, null, sale(2, 5, { made: [['Pão', 1], ['Queijo fatiado', 0.03]] })],
   // Café
   ['Café em grão', 'Cafés', 'kg', 6, 'Delta Cafés', 14],
   // Refrigerantes e sumos (packs de 24)

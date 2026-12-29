@@ -22,6 +22,8 @@ const COLUMNS = [
   ['products', 'pack_size', 'ALTER TABLE products ADD COLUMN pack_size DECIMAL(10,3) NULL'],
   ['products', 'pack_name', 'ALTER TABLE products ADD COLUMN pack_name VARCHAR(20) NULL'],
   ['products', 'daily_qty', 'ALTER TABLE products ADD COLUMN daily_qty DECIMAL(10,3) NULL'],
+  ['products', 'daily_price', 'ALTER TABLE products ADD COLUMN daily_price DECIMAL(10,4) NULL'],
+  ['daily_receipts', 'unit_price', 'ALTER TABLE daily_receipts ADD COLUMN unit_price DECIMAL(10,4) NULL'],
   ['suppliers', 'delivery_mode', "ALTER TABLE suppliers ADD COLUMN delivery_mode ENUM('semanal','diario') NOT NULL DEFAULT 'semanal'"],
   // Versões das receitas: os ingredientes valem a partir de uma data (a 1.ª versão vale sempre)
   ['recipe_items', 'valid_from', "ALTER TABLE recipe_items ADD COLUMN valid_from DATE NOT NULL DEFAULT '2000-01-01', DROP PRIMARY KEY, ADD PRIMARY KEY (recipe_id, valid_from, product_id)"],
@@ -155,6 +157,12 @@ export async function migrate(db, logger) {
     }
   }
 
+  // Horário por dia (ex.: "Seg 07:00-09:00; Sáb 08:00-10:00") precisa de mais espaço que os 50 de antes
+  const hl = await db.query("SELECT CHARACTER_MAXIMUM_LENGTH AS len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'suppliers' AND COLUMN_NAME = 'delivery_hours'");
+  if (Number(hl[0]?.len) > 0 && Number(hl[0].len) < 200) {
+    await db.query('ALTER TABLE suppliers MODIFY delivery_hours VARCHAR(200) NULL');
+    logger?.info?.('migration', { widened: 'suppliers.delivery_hours' });
+  }
   for (const [table, name, ddl] of DROPPED) {
     const exists = name.startsWith('chk_') ? await hasCheck(db, table, name) : await hasColumn(db, table, name);
     if (exists) {
