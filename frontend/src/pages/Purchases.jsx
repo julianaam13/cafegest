@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, InfoTip, Loading, Modal, PageHead, RowMenu, Toolbar, downloadBlob, useLoad, Notice } from '../ui.jsx';
+import { Alert, Field, InfoTip, Loading, Modal, PageHead, RowMenu, Toolbar, downloadBlob, useLoad, Notice } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { fmtQty } from '../lib/units.js';
 import { ProductSearch, dayShort } from '../lib/recipeTools.jsx';
@@ -20,6 +20,12 @@ export default function Purchases({ tab }) {
   const [creating, setCreating] = useState(false);
   const [asking, setAsking] = useState(null); // null | {} | { product, qty } (pedido novo ou a mudar)
   const [tools, setTools] = useState(null); // { pdf, copy, range } da lista de compras
+  const [search, setSearch] = useState('');
+  useEffect(() => { setSearch(''); }, [current]);
+  const searchBox = (
+    <input type="search" className="search-wide" placeholder={current === 'compras' ? 'Pesquisar produto…' : 'Pesquisar produto ou fornecedor…'}
+      value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Pesquisar" />
+  );
 
   return (
     <>
@@ -32,46 +38,47 @@ export default function Purchases({ tab }) {
       )}
       {current === 'compras' && (
         <>
-          <Toolbar actions={(
+          <Toolbar className="mid" actions={(
             <>
+              {searchBox}
               {tools?.pdf && <button className="btn" onClick={tools.pdf}>Descarregar PDF</button>}
               {tools?.copy && <button className="btn" onClick={tools.copy}>Copiar como texto</button>}
               {can('orders:create') && <button className="btn primary" onClick={() => setAsking({})}>+ Pedir compra</button>}
             </>
           )}>
-            <strong>{tools?.range || 'Lista de compras'}</strong>
+            <span className="toolbar-title">{tools?.range || 'Lista de compras'}</span>
+            {tools?.missing > 0 && <span className="warn-text">! {tools.missing} sem quantidade</span>}
           </Toolbar>
-          <Shopping asking={asking} setAsking={setAsking} setTools={setTools} />
+          <Shopping asking={asking} setAsking={setAsking} setTools={setTools} search={search} />
         </>
       )}
       {current === 'encomendas' && (
         <>
-          <Toolbar actions={can('orders:create') && <button className="btn primary" onClick={() => setCreating(true)}>+ Nova encomenda</button>}>
-            <strong>Encomendas aos fornecedores</strong>
+          <Toolbar className="mid" actions={<>{searchBox}{can('orders:create') && <button className="btn primary" onClick={() => setCreating(true)}>+ Nova encomenda</button>}</>}>
+            <span className="toolbar-title">Encomendas aos fornecedores</span>
           </Toolbar>
-          <Orders creating={creating} setCreating={setCreating} />
+          <Orders creating={creating} setCreating={setCreating} search={search} />
         </>
       )}
     </>
   );
 }
 
-const REASONS = {
-  plano: ['red', 'Para o plano'],
-  pedido: ['blue', 'Pedido do gerente'],
-};
+const REASONS = { plano: 'Para o plano', pedido: 'Pedido do gerente' };
 const LEVEL_LABEL = { pouco: 'Pouco', acabou: 'Acabou' };
 
 // Lista de compras do supermercado: o que o plano ainda gasta de hoje até ao fim da semana - stock, os produtos por
 // nível em "pouco"/"acabou" (o gerente diz quanto) e os pedidos do gerente (uma só linha por produto).
-function Shopping({ asking, setAsking, setTools }) {
+function Shopping({ asking, setAsking, setTools, search = '' }) {
   const { can } = useAuth();
   const manager = can('orders:create');
   const list = useLoad(() => get('/shopping-list'));
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('success');
   const [levelQty, setLevelQty] = useState({});
+  const [levelOpen, setLevelOpen] = useState(null); // produto por nível com a quantidade aberta (botão +)
   const d = list.data;
+  const q = search.trim().toLowerCase();
   const lines = d ? [...d.items, ...d.restock.map((i) => ({ ...i, restock: true }))]
     .sort((a, b) => a.name.localeCompare(b.name, 'pt')) : [];
   const range = d ? (d.start === d.end ? `Para ${dayShort(d.start)}` : `De ${dayShort(d.start)} a ${dayShort(d.end)}`) : '';
@@ -85,7 +92,9 @@ function Shopping({ asking, setAsking, setTools }) {
     try { await navigator.clipboard.writeText(shoppingText({ title, groups: groups() })); setKind('success'); setMsg('Lista copiada. Cole-a no WhatsApp.'); } catch { setKind('error'); setMsg('Não foi possível copiar. Use o PDF.'); }
   }
   // "Descarregar PDF" e "Copiar como texto" ficam na barra de cima, ao nível dos filtros
-  useEffect(() => { setTools(d ? { range, ...(lines.length ? { pdf, copy } : {}) } : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  // produtos por nível sem quantidade: o gerente vê um aviso a laranja (no título e na linha)
+  const missing = manager ? lines.filter((l) => l.to_buy == null).length : 0;
+  useEffect(() => { setTools(d ? { range, missing, ...(lines.length ? { pdf, copy } : {}) } : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function cancelRequest(l) {
     if (!window.confirm(`Tirar o pedido de ${l.name} da lista?`)) return;
@@ -95,7 +104,10 @@ function Shopping({ asking, setAsking, setTools }) {
   async function setLevel(l) {
     const n = Number(String(levelQty[l.product_id] || '').replace(',', '.'));
     if (!(n > 0)) { setKind('error'); setMsg('Escreva a quantidade a comprar.'); return; }
-    try { await post('/shopping-requests', { product_id: l.product_id, qty: n, note: l.request?.note || null }); setKind('success'); setMsg(`${l.name}: comprar ${fmtQty(n, l.unit)}.`); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
+    try {
+      await post('/shopping-requests', { product_id: l.product_id, qty: n, note: l.request?.note || null });
+      setKind('success'); setMsg(`${l.name}: comprar ${fmtQty(n, l.unit)}.`); setLevelOpen(null); list.reload();
+    } catch (e) { setKind('error'); setMsg(e.message); }
   }
 
   return (
@@ -110,35 +122,41 @@ function Shopping({ asking, setAsking, setTools }) {
               <table>
                 <thead><tr><th>Produto</th><th className="num">Em stock</th><th className="num">Plano precisa</th><th className="num">A comprar</th><th>Motivo</th></tr></thead>
                 <tbody>
-                  {lines.map((l) => (
+                  {lines.filter((l) => !q || l.name.toLowerCase().includes(q)).map((l) => (
                     <tr key={l.product_id}>
                       <td data-label="Produto">
                         <span className="name-with-menu">
                           <strong>{l.name}</strong>
                           {l.request && manager && (
                             <RowMenu label={`Pedido de ${l.name}`} items={[
-                              { label: 'Mudar quantidade', onClick: () => setAsking({ product: { id: l.product_id, name: l.name, unit: l.unit }, qty: l.request.qty, note: l.request.note }) },
+                              { label: 'Editar pedido', onClick: () => setAsking({ product: { id: l.product_id, name: l.name, unit: l.unit }, qty: l.request.qty, note: l.request.note }) },
                               { label: 'Tirar pedido', danger: true, onClick: () => cancelRequest(l) },
                             ]} />
                           )}
                         </span>
                         {l.request && <div className="request-note small-text">Pedido pelo gerente{l.request.note ? `: ${l.request.note}` : ''}</div>}
                       </td>
-                      <td data-label="Em stock" className="num">{l.restock ? <Badge kind="red">{LEVEL_LABEL[l.level] || '—'}</Badge> : fmtQty(l.stock, l.unit)}</td>
+                      <td data-label="Em stock" className="num">{l.restock ? (LEVEL_LABEL[l.level] || '—') : fmtQty(l.stock, l.unit)}</td>
                       <td data-label="Plano precisa" className="num">{l.required ? <>{fmtQty(l.required, l.unit)} <InfoTip text={whyText({ ...l, source: 'plano' })} /></> : '—'}</td>
                       <td data-label="A comprar" className="num">
                         {l.to_buy != null ? <strong>{fmtQty(l.to_buy, l.unit)}</strong>
-                          : manager ? (
-                            <span className="buy-cell">
-                              <input className="qty" inputMode="decimal" placeholder="quanto?" value={levelQty[l.product_id] ?? ''} aria-label={`Quanto comprar de ${l.name}`}
+                          : manager ? (levelOpen === l.product_id ? (
+                            <form className="buy-cell" onSubmit={(e) => { e.preventDefault(); setLevel(l); }}>
+                              <input className="qty" inputMode="decimal" placeholder="quanto?" value={levelQty[l.product_id] ?? ''} aria-label={`Quanto comprar de ${l.name}`} autoFocus
                                 onChange={(e) => setLevelQty({ ...levelQty, [l.product_id]: e.target.value })} />
                               <span className="buy-unit">{l.unit}</span>
-                              <button className="btn small" onClick={() => setLevel(l)}>OK</button>
+                              <button className="icon-btn ok" aria-label="Confirmar">✓</button>
+                              <button type="button" className="icon-btn" aria-label="Cancelar" onClick={() => setLevelOpen(null)}>✕</button>
+                            </form>
+                          ) : (
+                            <span className="missing-qty">
+                              <span className="warn-text">! falta a quantidade</span>
+                              <button className="icon-btn add warn" aria-label={`Definir quanto comprar de ${l.name}`} title="Definir a quantidade" onClick={() => setLevelOpen(l.product_id)}>+</button>
                             </span>
-                          ) : <span className="muted">perguntar ao gerente</span>}
+                          )) : <span className="muted">Por definir pelo gerente</span>}
                       </td>
                       <td data-label="Motivo">
-                        {l.request ? <Badge kind="blue">Pedido do gerente</Badge> : l.restock ? <Badge kind="orange">Repor</Badge> : <Badge kind={(REASONS[l.reason] || REASONS.plano)[0]}>{(REASONS[l.reason] || REASONS.plano)[1]}</Badge>}
+                        {l.request ? 'Pedido do gerente' : l.restock ? 'Repor' : (REASONS[l.reason] || REASONS.plano)}
                       </td>
                     </tr>
                   ))}
@@ -183,7 +201,7 @@ function RequestForm({ initial = {}, onClose, onDone }) {
         </Field>
         <div className="row2">
           <Field label={`Quantidade${prod ? ` (${prod.unit})` : ''} — opcional`}><input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="ex.: 2" /></Field>
-          <Field label="Nota (opcional)"><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="ex.: acabou o de cima" /></Field>
+          <Field label="Nota (opcional)" hint={`${note.length}/40`}><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={40} placeholder="ex.: acabou o de cima" /></Field>
         </div>
         <div className="modal-foot"><button type="button" className="btn" onClick={onClose}>Cancelar</button><button className="btn primary">Pedir</button></div>
       </form>

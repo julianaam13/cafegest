@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 // Componentes e funções de apoio partilhados pelas páginas.
 
@@ -101,22 +102,51 @@ export function Badge({ kind = 'gray', children }) {
 }
 
 // ⓘ com uma explicação curta. Abre ao passar o rato ou ao tocar (funciona dentro de uma linha clicável).
+// ⓘ: a explicação abre por cima de tudo (fora de tabelas e cartões, que a cortavam); se não couber por cima, abre por baixo
 export function InfoTip({ text, label = 'Mais informação' }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const btn = useRef(null);
+  const bubble = useRef(null);
+  useLayoutEffect(() => {
+    if (!open || !btn.current || !bubble.current) return;
+    const r = btn.current.getBoundingClientRect();
+    const b = bubble.current.getBoundingClientRect();
+    const margin = 8;
+    const left = Math.min(Math.max(margin, r.left + r.width / 2 - b.width / 2), window.innerWidth - b.width - margin);
+    const above = r.top - b.height - 6;
+    setPos({ left, top: above >= margin ? above : r.bottom + 6 });
+  }, [open, text]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    const outside = (e) => { if (btn.current && !btn.current.contains(e.target)) setOpen(false); };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [open]);
   if (!text) return null;
-  const toggle = (e) => { e.preventDefault(); e.stopPropagation(); setOpen((o) => !o); };
+  // no telemóvel o toque também conta como "passar o rato": tocar abre; fecha ao tocar fora ou ao deslizar
+  const toggle = (e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); };
   return (
-    <span className="info-tip" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={toggle}>i</button>
-      {open && <span className="info-bubble" role="tooltip">{text}</span>}
+    <span className="info-tip" onMouseEnter={() => { setPos(null); setOpen(true); }} onMouseLeave={() => setOpen(false)}>
+      <button ref={btn} type="button" className="info-btn" aria-label={label} aria-expanded={open} onClick={toggle}>i</button>
+      {open && createPortal(
+        <span ref={bubble} className="info-bubble" role="tooltip" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>{text}</span>,
+        document.body,
+      )}
     </span>
   );
 }
 
 // Barra de ferramentas de uma página: filtros/separadores à esquerda, botões à direita, na mesma linha
-export function Toolbar({ children, actions }) {
+export function Toolbar({ children, actions, className = '' }) {
   return (
-    <div className="toolbar">
+    <div className={`toolbar ${className}`}>
       <div className="toolbar-main">{children}</div>
       {actions && <div className="toolbar-actions">{actions}</div>}
     </div>
@@ -208,7 +238,7 @@ export function downloadBlob(filename, blob) {
 
 // Menu de "três pontos" para as ações secundárias de uma linha. Abre em posição fixa para não ser cortado
 // pela tabela (que tem scroll horizontal). items: [{ label, onClick, danger }] (valores falsos são ignorados).
-export function RowMenu({ items, label = 'Mais ações' }) {
+export function RowMenu({ items, label = 'Mais ações', icon = '⋯', className = 'icon more-btn' }) {
   const [pos, setPos] = useState(null);
   const btn = useRef(null);
   const list = items.filter(Boolean);
@@ -237,7 +267,7 @@ export function RowMenu({ items, label = 'Mais ações' }) {
 
   return (
     <>
-      <button ref={btn} type="button" className="icon more-btn" aria-label={label} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>⋯</button>
+      <button ref={btn} type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>{icon}</button>
       {pos && (
         <>
           <div className="menu-backdrop" onMouseDown={() => setPos(null)} />

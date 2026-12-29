@@ -27,11 +27,13 @@ export function fmtQty(n, unit) {
 // Valor escrito na unidade de apresentação -> unidade base (200 g -> 0,2 kg)
 export const toBase = (value, factor) => Number(value) / (factor || 1);
 
-// Quantidade com a embalagem do fornecedor: 480 un (20 grades)
+// Quantidade com a embalagem do fornecedor: encomenda-se à embalagem -> 20 grades (480 un).
+// Se não der embalagens inteiras (encomenda feita à mão), fica só a quantidade.
 export function fmtPack(n, unit, packSize, packName) {
   const base = fmtQty(n, unit);
   const size = Number(packSize) || 0;
   if (!size || !(Number(n) > 0)) return base;
-  const packs = Math.round((Number(n) / size) * 10) / 10;
-  return `${base} (${num(packs)} ${unitLabel(packName || 'caixa', packs)})`;
+  const packs = Number(n) / size;
+  if (Math.abs(packs - Math.round(packs)) > 1e-6) return base;
+  return `${num(packs)} ${unitLabel(packName || 'caixa', packs)} (${base})`;
 }

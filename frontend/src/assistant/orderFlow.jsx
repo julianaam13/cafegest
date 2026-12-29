@@ -1,8 +1,8 @@
 // Assistente: encomendas (criar, mudar o estado, ver as que estão em curso).
 import { Link } from 'react-router-dom';
 import { get, patch, post } from '../api.js';
-import { UNITS, fmtEur, fmtNum } from '../ui.jsx';
-import { fmtQty } from '../lib/units.js';
+import { UNITS, fmtEur } from '../ui.jsx';
+import { fmtPack, fmtQty, unitLabel } from '../lib/units.js';
 import { cap, findByName, helpers } from './common.jsx';
 
 const STATE = { pendente: 'por encomendar', encomendado: 'à espera de chegar' };
@@ -48,7 +48,7 @@ export function orderFlows(bot) {
       const { exact, similar } = findByName(list, term);
       const found = exact ? [exact, ...similar] : similar;
       say(found.length ? 'Qual destes?' : 'Não encontrei nenhum produto com esse nome.');
-      h.pick(null, found, (p) => p.name, (p) => orderQty({ product_id: p.id, name: p.name, unit: p.unit, supplier: p.supplier_name, usual: p.pack_size }),
+      h.pick(null, found, (p) => p.name, (p) => orderQty({ product_id: p.id, name: p.name, unit: p.unit, supplier: p.supplier_name, usual: p.pack_size, packName: p.pack_name }),
         [['Item avulso (não está no stock)', () => avulso(term)], ['Procurar outra vez', createOrder], ['Voltar', orderMenu]]);
     }) });
   }
@@ -57,17 +57,25 @@ export function orderFlows(bot) {
       h.pick('Em que unidade?', UNITS, (u) => u, (unit) => orderQty({ item_name: cap(name), name: cap(name), unit }));
     } });
   }
+  // Com embalagem (pack, grade, caixa) pergunta-se em embalagens: 20 grades = 480 un
   function orderQty(item) {
     const usual = item.usual ? Number(item.usual) : null;
+    if (usual) {
+      const pack = item.packName || 'caixa';
+      h.askNumber(`Quantas ${unitLabel(pack, 2)} de "${item.name}" (${pack} de ${fmtQty(usual, item.unit)})?`, {
+        placeholder: 'Ex.: 2',
+        onAnswer: (n) => confirmOrder(n * usual),
+      });
+      return;
+    }
     h.askNumber(`Que quantidade de "${item.name}" (${item.unit})?`, {
-      placeholder: usual ? fmtNum(usual) : 'Ex.: 5',
-      extra: usual ? [[`Uma embalagem (${fmtQty(usual, item.unit)})`, () => confirmOrder(usual)]] : [],
+      placeholder: 'Ex.: 5',
       onAnswer: (n) => confirmOrder(n),
     });
     function confirmOrder(n) {
-      h.confirm(`Encomendar ${fmtQty(n, item.unit)} de ${item.name}${item.supplier ? ` (${item.supplier})` : ''}?`, () => guard(async () => {
+      h.confirm(`Encomendar ${fmtPack(n, item.unit, item.usual, item.packName)} de ${item.name}${item.supplier ? ` (${item.supplier})` : ''}?`, () => guard(async () => {
         await post('/orders', { items: [{ product_id: item.product_id, item_name: item.item_name, qty: n, unit: item.unit }] });
-        say(<>Encomenda criada: {fmtQty(n, item.unit)} de {item.name}. Fica "por encomendar" até alguém contactar o fornecedor. <Link to="/encomendas" className="go-inline">Ir para encomendas ›</Link></>);
+        say(<>Encomenda criada: {fmtPack(n, item.unit, item.usual, item.packName)} de {item.name}. Fica "por encomendar" até alguém contactar o fornecedor. <Link to="/encomendas" className="go-inline">Ir para encomendas ›</Link></>);
         again('Mais alguma coisa?', [['Fazer outra encomenda', createOrder]]);
       }), () => orderMenu(), 'Encomendar');
     }

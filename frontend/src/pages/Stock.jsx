@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, DEFAULT_CATEGORIES, Field, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, DEFAULT_CATEGORIES, Field, InfoTip, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 
 const LEVELS = [['ok', 'Há'], ['pouco', 'Pouco'], ['acabou', 'Acabou']];
@@ -11,7 +11,6 @@ const TYPES = {
   entrada: 'Entrada (chegou stock)',
   saida: 'Saída (consumo)',
   perda: 'Perda / desperdício',
-  ajuste: 'Acertar inventário (contagem real)',
 };
 
 // O stock edita só produtos de compra (supermercado / sem fornecedor). Os de encomenda (talho, padaria...)
@@ -135,7 +134,7 @@ export default function Stock() {
           onSaved={(t) => { setEditing(null); done(t); }}
         />
       )}
-      {moving && <MovementForm product={moving} canAdjust={can('stock:adjust')} onClose={() => setMoving(null)} onSaved={(t) => { setMoving(null); done(t); }} />}
+      {moving && <MovementForm product={moving} onClose={() => setMoving(null)} onSaved={(t) => { setMoving(null); done(t); }} />}
       {history && <History product={history} onClose={() => setHistory(null)} />}
       {pricing && <LastPrice product={pricing} onClose={() => setPricing(null)} onSaved={(t) => { setPricing(null); done(t); }} />}
     </>
@@ -157,13 +156,9 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     sale_price: product.sale_price ?? '',
     pack_size: product.pack_size ?? '',
     pack_name: product.pack_name || 'caixa',
-    daily_qty: product.daily_qty ?? '',
   });
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
-  const sup = suppliers.find((x) => String(x.id) === String(f.supplier_id));
-  const enc = sup?.kind === 'encomenda';
-  const daily = enc && sup?.delivery_mode === 'diario';
   const opt = (v) => (v === '' || v == null ? null : v);
 
   async function submit(e) {
@@ -172,8 +167,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
     const body = {
       name: f.name, category: f.category, unit: f.unit, supplier_id: f.supplier_id || null, for_sale: f.for_sale,
       track_mode: f.track_mode, sale_price: f.for_sale ? opt(f.sale_price) : null,
-      pack_size: enc && !daily ? opt(f.pack_size) : null, pack_name: f.pack_name,
-      daily_qty: daily && f.track_mode === 'quantidade' ? opt(f.daily_qty) : null,
+      pack_size: f.track_mode === 'quantidade' ? opt(f.pack_size) : null, pack_name: f.pack_name,
       ...(can('orders:create') || isNew ? { unit_cost: opt(f.unit_cost) } : {}),
       ...(isNew && f.qty !== '' && f.track_mode === 'quantidade' ? { qty: f.qty } : {}),
     };
@@ -190,7 +184,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
         <Field label="Nome"><input value={f.name} onChange={set('name')} required autoFocus /></Field>
         <div className="form-grid">
           <Field label="Categoria"><SelectOther value={f.category} onChange={(v) => setF((x) => ({ ...x, category: v }))} options={categories} placeholder="Nova categoria" required /></Field>
-          <Field label="Unidade" hint="O que se pesa: kg, g ou l. Bebidas, bolos e chocolates: un."><SelectOther value={f.unit} onChange={(v) => setF((x) => ({ ...x, unit: v }))} options={UNITS} placeholder="Nova unidade" required /></Field>
+          <Field label="Unidade"><SelectOther value={f.unit} onChange={(v) => setF((x) => ({ ...x, unit: v }))} options={UNITS} placeholder="Nova unidade" required /></Field>
         </div>
         <Field label="Como controlar o stock?">
           <select value={f.track_mode} onChange={set('track_mode')}>
@@ -207,27 +201,28 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
               {suppliers.filter((s) => can('orders:create') || s.kind === 'compra').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
-          {enc && !daily && (
-            <Field label="Embalagem do fornecedor (opcional)" hint="Ex.: grade de 24. O stock conta unidades; as encomendas mostram as embalagens.">
-              <span className="entry">
-                <select value={f.pack_name} onChange={set('pack_name')} aria-label="Tipo de embalagem">
-                  {['caixa', 'grade', 'pack'].map((x) => <option key={x}>{x}</option>)}
-                </select>
-                <span>de</span>
-                <input className="qty" inputMode="numeric" value={f.pack_size} onChange={set('pack_size')} placeholder="24" aria-label="Unidades por embalagem" />
-              </span>
-            </Field>
-          )}
-          {daily && f.track_mode === 'quantidade' && (
-            <Field label={`Entrega diária (${f.unit})`} hint="O que costuma chegar todos os dias. Aparece em A chegar para confirmar.">
-              <input inputMode="decimal" value={f.daily_qty} onChange={set('daily_qty')} placeholder="Ex.: 60" />
-            </Field>
-          )}
         </div>
-        <label className="check" style={{ marginTop: '.75rem' }}>
-          <input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas <span className="muted small-text">(vendido ao balcão: aparece na página Vendas para registar o que se vende)</span>
+        <label className="check sale-check">
+          <input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas
+          <InfoTip text="Vendido ao balcão: aparece na página Vendas para registar o que se vende." />
         </label>
-        {f.for_sale && <Field label="Preço de venda (€)"><input inputMode="decimal" value={f.sale_price} onChange={set('sale_price')} placeholder="Ex.: 1,20" /></Field>}
+        {/* A embalagem é do produto (pack de 24, grade, caixa): deixe vazio se não vem em embalagens (ex.: ao kg) */}
+        {(f.track_mode === 'quantidade' || f.for_sale) && (
+          <div className="form-grid">
+            {f.track_mode === 'quantidade' && (
+              <Field label="Embalagem (opcional)">
+                <span className="pack-row">
+                  <select value={f.pack_name} onChange={set('pack_name')} aria-label="Tipo de embalagem">
+                    {['caixa', 'grade', 'pack'].map((x) => <option key={x}>{x}</option>)}
+                  </select>
+                  <span>de</span>
+                  <input inputMode="numeric" value={f.pack_size} onChange={set('pack_size')} placeholder="24" aria-label="Unidades por embalagem" />
+                </span>
+              </Field>
+            )}
+            {f.for_sale && <Field label="Preço de venda (€)"><input inputMode="decimal" value={f.sale_price} onChange={set('sale_price')} placeholder="Ex.: 1,20" /></Field>}
+          </div>
+        )}
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
           <button className="btn primary">Guardar</button>
@@ -237,7 +232,7 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
   );
 }
 
-function MovementForm({ product, canAdjust, onClose, onSaved }) {
+function MovementForm({ product, onClose, onSaved }) {
   const [type, setType] = useState('saida');
   const [qty, setQty] = useState('');
   const [note, setNote] = useState('');
@@ -261,10 +256,10 @@ function MovementForm({ product, canAdjust, onClose, onSaved }) {
         <Alert>{error}</Alert>
         <Field label="O que aconteceu?">
           <select value={type} onChange={(e) => setType(e.target.value)}>
-            {Object.entries(TYPES).filter(([k]) => k !== 'ajuste' || canAdjust).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+            {Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
           </select>
         </Field>
-        <Field label={type === 'ajuste' ? `Quantidade real contada (${product.unit})` : `Quantidade (${product.unit})`}>
+        <Field label={`Quantidade (${product.unit})`}>
           <input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Ex.: 2,5" required autoFocus />
         </Field>
         <Field label="Nota (opcional)"><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} /></Field>
@@ -277,8 +272,10 @@ function MovementForm({ product, canAdjust, onClose, onSaved }) {
   );
 }
 
+// Histórico: os 5 registos mais recentes; "Ver todos" mostra o resto
 function History({ product, onClose }) {
-  const h = useLoad(() => get(`/products/${product.id}/movements?limit=50`));
+  const h = useLoad(() => get(`/products/${product.id}/movements?limit=200`));
+  const [all, setAll] = useState(false);
   return (
     <Modal title={`Histórico — ${product.name}`} onClose={onClose} wide>
       <Loading state={h} />
@@ -288,7 +285,7 @@ function History({ product, onClose }) {
             <thead><tr><th>Quando</th><th>Tipo</th><th className="num">Qtd.</th><th className="num">Ficou</th><th>Quem</th><th>Nota</th></tr></thead>
             <tbody>
               {h.data.length === 0 && <tr><td colSpan="6" className="muted">Sem movimentos.</td></tr>}
-              {h.data.map((m) => (
+              {(all ? h.data : h.data.slice(0, 5)).map((m) => (
                 <tr key={m.id}>
                   <td>{fmtDateTime(m.created_at)}</td><td>{m.type}</td>
                   <td className="num">{fmtNum(m.qty)}</td><td className="num">{fmtNum(m.qty_after)}</td>
@@ -297,6 +294,7 @@ function History({ product, onClose }) {
               ))}
             </tbody>
           </table>
+          {!all && h.data.length > 5 && <button type="button" className="link see-all" onClick={() => setAll(true)}>Ver todos ({h.data.length}) ›</button>}
         </div>
       )}
     </Modal>

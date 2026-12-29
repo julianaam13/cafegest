@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { get, post, put } from '../api.js';
+import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Alert, Field, Loading, Modal, PageHead, Toolbar, addDays, fmtEur, fmtNum, todayLocal, useLoad, Notice } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
@@ -110,10 +110,17 @@ function MadeItems({ onClose }) {
   const list = useLoad(() => get('/products?made=1'));
   const [editing, setEditing] = useState(null);
   const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  async function remove(p) {
+    if (!window.confirm(`Apagar "${p.name}"? Deixa de aparecer nas Vendas (as vendas já registadas também são apagadas).`)) return;
+    setErr('');
+    try { await del(`/products/${p.id}`); setMsg(`${p.name}: apagado.`); list.reload(); } catch (e) { setErr(e.message); }
+  }
   return (
     <Modal title="Artigos feitos no café" onClose={onClose} wide>
       <p className="muted small-text">Não têm stock próprio: cada venda tira do stock os ingredientes de uma unidade.</p>
       <Notice kind="success">{msg}</Notice>
+      <Alert>{err}</Alert>
       <Loading state={list} />
       {list.data && !editing && (
         <>
@@ -126,7 +133,10 @@ function MadeItems({ onClose }) {
                     <td><strong>{p.name}</strong></td>
                     <td className="num">{fmtEur(p.sale_price)}</td>
                     <td className="small-text">{(p.components || []).map((c) => `${c.name} ${fmtQty(c.qty, c.unit)}`).join(', ') || <span className="muted">—</span>}</td>
-                    <td className="row-actions"><button className="btn small" onClick={() => setEditing(p)}>Editar</button></td>
+                    <td className="row-actions">
+                      <button className="btn small" onClick={() => setEditing(p)}>Editar</button>
+                      <button className="btn small danger" onClick={() => remove(p)}>Apagar</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -187,7 +197,6 @@ function MadeForm({ item, onCancel, onSaved }) {
         </div>
       ))}
       <button type="button" className="btn small" onClick={() => setRows([...rows, { product_id: '', qty: '' }])}>+ Ingrediente</button>
-      <p className="muted small-text">Ex.: tosta mista = 0,07 kg de pão de forma (2 fatias), 0,02 kg de fiambre, 0,02 kg de queijo.</p>
       <div className="modal-foot">
         <button type="button" className="btn" onClick={onCancel}>Voltar</button>
         <button className="btn primary">Guardar</button>
@@ -197,29 +206,37 @@ function MadeForm({ item, onCancel, onSaved }) {
 }
 
 // Pratos vendidos no dia. Com isto sabe-se o lucro por prato e quantos pratos se fazem por semana.
+// Cada linha tem o seu "Guardar" (cinzento sem alterações, laranja quando se escreve ou muda um valor), como nos Produtos.
 function DishSales() {
   const [date, setDate] = useState(todayLocal());
   const data = useLoad(() => get(`/dish-sales?date=${date}`), [date]);
-  const [rows, setRows] = useState([]);
+  const [edits, setEdits] = useState({}); // recipe_id -> valor escrito
+  const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
   const [search, setSearch] = useState('');
+  useEffect(() => { setEdits({}); }, [date]);
 
-  useEffect(() => {
-    if (data.data) setRows([...data.data.rows].sort((a, b) => a.name.localeCompare(b.name, 'pt')).map((r) => ({ recipe_id: r.recipe_id, name: r.name, qty_sold: r.qty_sold ?? '' })));
-  }, [data.data]);
-  const set = (id, v) => setRows(rows.map((r) => (r.recipe_id === id ? { ...r, qty_sold: v } : r)));
+  const [all, setAll] = useState(false); // por omissão só os pratos do plano desse dia
+  useEffect(() => { setAll(false); }, [date]);
+  const rows = data.data ? [...data.data.rows].sort((a, b) => a.name.localeCompare(b.name, 'pt')) : [];
+  const saved = (r) => (r.qty_sold == null ? '' : String(r.qty_sold));
+  const valueOf = (r) => edits[r.recipe_id] ?? saved(r);
+  const dirty = (r) => edits[r.recipe_id] !== undefined && edits[r.recipe_id] !== saved(r) && edits[r.recipe_id] !== '';
   const q = norm(search);
-  const visible = rows.filter((r) => !q || norm(r.name).includes(q));
+  // Mostra os do plano do dia e os que já têm vendas registadas; "Mostrar todos" (ou a pesquisa) mostra o resto
+  const inDay = (r) => r.planned || r.qty_sold != null;
+  const visible = rows.filter((r) => (all || q || inDay(r)) && (!q || norm(r.name).includes(q)));
+  const hidden = rows.filter((r) => !inDay(r)).length;
+  const GROUPS = [['prato', 'Pratos'], ['sopa', 'Sopas'], ['diario', 'Extras']];
 
-  async function save(e) {
-    e.preventDefault();
-    const filled = rows.filter((r) => r.qty_sold !== '');
-    if (!filled.length) { setKind('error'); setMsg('Preencha pelo menos um prato.'); return; }
+  async function save(r) {
+    setBusy(r.recipe_id);
     try {
-      const r = await post('/dish-sales/bulk', { sale_date: date, rows: filled.map((x) => ({ recipe_id: x.recipe_id, qty_sold: Number(x.qty_sold) })) });
-      setKind('success'); setMsg(`Guardado: ${r.saved} prato(s).`); data.reload();
-    } catch (err) { setKind('error'); setMsg(err.message); }
+      await post('/dish-sales/bulk', { sale_date: date, rows: [{ recipe_id: r.recipe_id, qty_sold: Number(valueOf(r)) }] });
+      setEdits((e) => { const n = { ...e }; delete n[r.recipe_id]; return n; });
+      setKind('success'); setMsg(`${r.name}: guardado.`); data.reload();
+    } catch (err) { setKind('error'); setMsg(err.message); } finally { setBusy(null); }
   }
 
   return (
@@ -232,29 +249,47 @@ function DishSales() {
       <Notice kind={kind}>{msg}</Notice>
       <Loading state={data} />
       {data.data && (
-        <form onSubmit={save}>
+        <>
           {rows.length > 0 && (
-            <Toolbar>
+            <Toolbar actions={hidden > 0 && !q && (
+              <button className="btn" onClick={() => setAll(!all)}>{all ? 'Só os do plano do dia' : `Mostrar todos (+${hidden})`}</button>
+            )}>
               <input type="search" className="search" placeholder="Pesquisar prato…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Pesquisar prato" />
             </Toolbar>
           )}
+          {rows.length > 0 && visible.length === 0 && <p className="card muted">Nenhum prato no plano deste dia. Use "Mostrar todos" para registar outro.</p>}
           {rows.length === 0 ? <p className="card">Ainda não há receitas. Crie-as em "Planeamento e Receitas".</p> : (
             <div className="table-wrap">
-              <table>
-                <thead><tr><th>Prato</th><th>Vendidos</th></tr></thead>
+              <table className="sales-table">
+                <thead><tr><th>Prato</th><th>Vendidos</th><th /></tr></thead>
                 <tbody>
-                  {visible.map((r) => (
-                    <tr key={r.recipe_id}>
-                      <td data-label="Prato"><strong>{r.name}</strong></td>
-                      <td data-label="Vendidos"><input className="qty" type="number" min="0" inputMode="numeric" value={r.qty_sold} onChange={(e) => set(r.recipe_id, e.target.value)} aria-label={`Vendidos de ${r.name}`} /></td>
-                    </tr>
-                  ))}
+                  {GROUPS.map(([k, title]) => {
+                    // os do plano primeiro; com "Mostrar todos", os outros a seguir
+                    const list = visible.filter((r) => (r.kind || 'prato') === k).sort((a, b) => Number(inDay(b)) - Number(inDay(a)));
+                    if (!list.length) return null;
+                    return (
+                      <Fragment key={k}>
+                        <tr className="group-row"><th colSpan="3" scope="colgroup">{title}</th></tr>
+                        {list.map((r) => (
+                          <tr key={r.recipe_id}>
+                            <td data-label="Prato"><strong>{r.name}</strong></td>
+                            <td data-label="Vendidos">
+                              <input className="qty" type="number" min="0" inputMode="numeric" value={valueOf(r)} onChange={(e) => setEdits({ ...edits, [r.recipe_id]: e.target.value })}
+                                onKeyDown={(e) => { if (e.key === 'Enter' && dirty(r)) save(r); }} aria-label={`Vendidos de ${r.name}`} />
+                            </td>
+                            <td className="row-actions">
+                              <button type="button" className={`btn small row-save ${dirty(r) ? 'dirty' : ''}`} disabled={!dirty(r) || busy === r.recipe_id} onClick={() => save(r)}>Guardar</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-          {rows.length > 0 && <div className="actions sticky-actions"><button className="btn primary big">Guardar o dia</button></div>}
-        </form>
+        </>
       )}
     </>
   );
