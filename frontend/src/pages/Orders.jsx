@@ -159,11 +159,9 @@ export default function Orders({ creating, setCreating, search = '' }) {
             ))}
           </section>
 
-          <section className="card">
-            <h2>
-              Histórico <span className="count">{history.length + (dailyHist.data?.length || 0)}</span>{' '}
-              <button className="link small-text" onClick={() => setShowHistory(!showHistory)}>{showHistory ? 'esconder' : 'mostrar'}</button>
-            </h2>
+          {/* Histórico: fechado por omissão, abre como os grupos dos fornecedores */}
+          <details className="card collapsible history-card" open={showHistory} onToggle={(e) => setShowHistory(e.currentTarget.open)}>
+            <summary><h2>Histórico <span className="count">{history.length + (dailyHist.data?.length || 0)}</span></h2></summary>
             {showHistory && (() => {
               // encomendas recebidas / canceladas e as entregas diárias (chegou / não chegou), da mais recente para a mais antiga
               const items = [
@@ -189,7 +187,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
                 </div>
               )));
             })()}
-          </section>
+          </details>
         </>
       )}
       {receiving && (

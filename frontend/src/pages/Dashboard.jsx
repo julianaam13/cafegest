@@ -133,7 +133,11 @@ function LowCard({ a, link, manager, onChanged, max }) {
               : n.info && <small className="muted ellipsis">{n.info}</small>}
           </>
         );
-        // balcão a acabar antes da entrega: a seta deixa escolher entre comprar no supermercado ou ir às encomendas
+        // balcão a acabar antes da entrega: a seta deixa escolher entre comprar no supermercado ou ir às encomendas.
+        // Já pedido para a lista de compras: a seta leva só à lista (se o pedido for tirado, voltam as duas escolhas).
+        if (manager && p.reason === 'vendas' && p.requested) {
+          return <GoRow key={p.id} to="/lista-compras" side={<span className="muted nowrap">{lowSide(p)}</span>}>{name}</GoRow>;
+        }
         if (manager && p.reason === 'vendas') {
           return (
             <li key={p.id}>
@@ -142,7 +146,7 @@ function LowCard({ a, link, manager, onChanged, max }) {
                 <span className="go-side">
                   <span className="muted nowrap">{lowSide(p)}</span>
                   <RowMenu label={`O que fazer: ${p.name}`} icon="›" className="go-arrow menu-arrow" items={[
-                    { label: p.requested ? `Mudar para ${fmtQty(p.missing, p.unit)} no supermercado` : `Comprar no supermercado (${fmtQty(p.missing, p.unit)})`, onClick: () => buy(p) },
+                    { label: `Comprar no supermercado (${fmtQty(p.missing, p.unit)})`, onClick: () => buy(p) },
                     { label: 'Ver encomenda', onClick: () => navigate('/encomendas') },
                   ]} />
                 </span>

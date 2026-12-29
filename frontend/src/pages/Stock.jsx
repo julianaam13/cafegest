@@ -192,35 +192,40 @@ function ProductForm({ product, categories, suppliers, onClose, onSaved }) {
             <option value="nivel">Por nível: há / pouco / acabou (sal, açúcar…)</option>
           </select>
         </Field>
+        {/* Fornecedor | Embalagem (a embalagem é do produto: vazio = encomenda-se à unidade / ao kg) */}
         <div className="form-grid">
-          {(can('orders:create') || isNew) && f.track_mode === 'quantidade' && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
-          {isNew && f.track_mode === 'quantidade' && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
           <Field label="Fornecedor">
             <select value={f.supplier_id} onChange={set('supplier_id')}>
               <option value="">— nenhum —</option>
               {suppliers.filter((s) => can('orders:create') || s.kind === 'compra').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
+          {f.track_mode === 'quantidade' && (
+            <Field label="Embalagem (opcional)">
+              <span className="pack-row">
+                <select value={f.pack_name} onChange={set('pack_name')} aria-label="Tipo de embalagem">
+                  {['caixa', 'grade', 'pack'].map((x) => <option key={x}>{x}</option>)}
+                </select>
+                <span>de</span>
+                <input inputMode="numeric" value={f.pack_size} onChange={set('pack_size')} placeholder="24" aria-label="Unidades por embalagem" />
+              </span>
+            </Field>
+          )}
         </div>
+        {f.track_mode === 'quantidade' && (can('orders:create') || isNew) && (
+          <div className="form-grid">
+            {(can('orders:create') || isNew) && <Field label={`Custo médio por ${f.unit || 'unidade'} (€)`}><input inputMode="decimal" value={f.unit_cost} onChange={set('unit_cost')} placeholder="Ex.: 5,20" /></Field>}
+            {isNew && <Field label="Quantidade inicial"><input inputMode="decimal" value={f.qty} onChange={set('qty')} placeholder="0" /></Field>}
+          </div>
+        )}
         <label className="check sale-check">
           <input type="checkbox" checked={f.for_sale} onChange={set('for_sale')} /> Aparece em Vendas
           <InfoTip text="Vendido ao balcão: aparece na página Vendas para registar o que se vende." />
         </label>
-        {/* A embalagem é do produto (pack de 24, grade, caixa): deixe vazio se não vem em embalagens (ex.: ao kg) */}
-        {(f.track_mode === 'quantidade' || f.for_sale) && (
+        {/* o preço de venda aparece por baixo, só quando está marcado (a janela cresce) */}
+        {f.for_sale && (
           <div className="form-grid">
-            {f.track_mode === 'quantidade' && (
-              <Field label="Embalagem (opcional)">
-                <span className="pack-row">
-                  <select value={f.pack_name} onChange={set('pack_name')} aria-label="Tipo de embalagem">
-                    {['caixa', 'grade', 'pack'].map((x) => <option key={x}>{x}</option>)}
-                  </select>
-                  <span>de</span>
-                  <input inputMode="numeric" value={f.pack_size} onChange={set('pack_size')} placeholder="24" aria-label="Unidades por embalagem" />
-                </span>
-              </Field>
-            )}
-            {f.for_sale && <Field label="Preço de venda (€)"><input inputMode="decimal" value={f.sale_price} onChange={set('sale_price')} placeholder="Ex.: 1,20" /></Field>}
+            <Field label="Preço de venda (€)"><input inputMode="decimal" value={f.sale_price} onChange={set('sale_price')} placeholder="Ex.: 1,20" /></Field>
           </div>
         )}
         <div className="modal-foot">
