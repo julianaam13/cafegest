@@ -156,3 +156,11 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 | Lista de compras: produto por nível sem quantidade | normal | "! falta a quantidade" a laranja (gerente) | E2E `fase7` |
 | Estatísticas: Esgotam / Dispensam-se | normal | etiquetas da mesma largura, "Ver todos" à mesma altura | E2E `fase7` |
 | Arranque | normal | `/api/health` com `ready: true` depois dos dados iniciais; aviso "CafeGest pronto: abra …" | `api.test.js`, `iniciar.bat` |
+
+## Verificações de rede e segurança (ferramentas externas)
+
+| Caso | Tipo | Esperado | Observado | Evidência |
+|---|---|---|---|---|
+| nmap às portas 8080, 3000, 3306 e 443 em localhost, no IP do Wi-Fi e no IP do Tailscale | segurança (rede) | só 8080 em localhost e 443 pelo Tailscale; backend e MySQL nunca expostos | igual ao esperado | `evidencias/nmap-localhost.txt`, `nmap-wifi.txt`, `nmap-tailscale.txt` |
+| OWASP ZAP baseline (análise passiva) a http://localhost:8080 | segurança (web) | sem alertas altos | antes: 0 altos, 2 médios (CSP sem `base-uri` e com `'unsafe-inline'` nos estilos), 4 baixos (cabeçalhos Cross-Origin-* e Permissions-Policy em falta), 4 informativos | `evidencias/zap-baseline-antes.html` |
+| O mesmo, depois de corrigir os cabeçalhos no nginx | recuperação | médios e baixos corrigidos | 0 médios, 0 baixos; ficam 3 informativos explicados (falso positivo "db" no JS minificado; cache dos ficheiros com hash, de propósito; "aplicação moderna"). Avisos 6 → 3, verificações aprovadas 62 → 65 | `evidencias/zap-baseline-depois.html`, `frontend/nginx.conf` |
