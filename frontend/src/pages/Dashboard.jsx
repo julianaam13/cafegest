@@ -223,14 +223,14 @@ function ManagerHome({ a, alerts, plan }) {
                   )} />
                 )}
               </section>
-              <LowCard a={a} manager onChanged={alerts.reload} link={<Link to="/lista-compras" className="go-all">Lista de compras</Link>} />
+              <LowCard a={a} manager max={5} onChanged={alerts.reload} link={<Link to="/lista-compras" className="go-all">Lista de compras</Link>} />
             </div>
             <section className="card dash-orders">
               <div className="split">
                 <div>
                   <h2>Por encomendar <span className="count">{toOrder.length}</span> <Link to="/encomendas" className="go-all">Encomendas</Link></h2>
                   <Rows list={toOrder} more="/encomendas" empty="Nada por encomendar." render={(o) => (
-                    <GoRow key={o.key} to="/encomendas" side={<span className="muted nowrap">{o.side}</span>}>
+                    <GoRow key={o.key} to={`/encomendas?abrir=${encodeURIComponent(`encomendar:${o.supplier || 'Sem fornecedor'}`)}`} side={<span className="muted nowrap">{o.side}</span>}>
                       {o.name}
                       <small className="muted">
                         {o.supplier || 'Sem fornecedor'}{o.note ? ` · ${o.note}` : ''}
@@ -242,7 +242,7 @@ function ManagerHome({ a, alerts, plan }) {
                 <div>
                   <h2>A chegar <span className="count">{arriving.length}</span></h2>
                   <Rows list={arriving} more="/encomendas" empty="Nada à espera." render={(o) => (
-                    <GoRow key={o.key} to="/encomendas" side={<span className="muted nowrap">{o.items.length} produto{o.items.length === 1 ? '' : 's'}</span>}>
+                    <GoRow key={o.key} to={`/encomendas?abrir=${encodeURIComponent(`chegar:${o.name}`)}`} side={<span className="muted nowrap">{o.items.length} produto{o.items.length === 1 ? '' : 's'}</span>}>
                       <span>{o.name}{o.daily ? <span className="muted"> (entrega diária)</span> : null}</span>
                       <small className="muted ellipsis">{o.items.join(', ')}</small>
                     </GoRow>

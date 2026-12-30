@@ -47,7 +47,7 @@ export const PRODUCTS = [
   ['Farinha de trigo', 'Mercearia', 'kg', plan(1.4), SUP, 0.9],
   ['Arroz', 'Mercearia', 'kg', plan(0.8), SUP, 1.4],
   ['Massa esparguete', 'Mercearia', 'kg', plan(1.5), SUP, 1.3],
-  ['Azeite', 'Mercearia', 'l', plan(2), SUP, 6.5],
+  ['Azeite', 'Mercearia', 'l', 0, SUP, 6.5, { level: 'pouco' }],
   ['Feijão', 'Mercearia', 'kg', plan(1.2), SUP, 2.4],
   ['Grão-de-bico', 'Mercearia', 'kg', plan(1.5), SUP, 2.2],
   ['Chocolate em pó', 'Mercearia', 'kg', 2, SUP, 7],
@@ -284,17 +284,20 @@ export function needForDays(days) {
   return need;
 }
 
-// Épocas festivas: [época, ano, produto, comprado, vendido] (as sobras são comprado - vendido)
+// Épocas festivas: [época, ano, produto, comprado, vendido] (as sobras são comprado - vendido).
+// Os anos contam-se a partir do ano em que os dados são criados (Y-1 = o ano passado), para a demonstração
+// ter sempre os 3 anos anteriores, seja qual for a data em que se cria a base de dados.
+const Y = new Date().getFullYear();
 export const SEASONAL = [
-  ['Natal', 2023, 'Bolo-rei', 12, 10], ['Natal', 2024, 'Bolo-rei', 11, 9], ['Natal', 2025, 'Bolo-rei', 10, 8],
-  ['Natal', 2023, 'Bolo-rei de chocolate', 6, 6], ['Natal', 2024, 'Bolo-rei de chocolate', 8, 7], ['Natal', 2025, 'Bolo-rei de chocolate', 8, 8],
-  ['Natal', 2023, 'Torta de noz', 5, 4], ['Natal', 2024, 'Torta de noz', 5, 5], ['Natal', 2025, 'Torta de noz', 6, 5],
-  ['Natal', 2023, 'Pão de ló', 10, 7], ['Natal', 2024, 'Pão de ló', 12, 10], ['Natal', 2025, 'Pão de ló', 12, 9],
-  ['Natal', 2023, 'Bolo de bolacha', 6, 5], ['Natal', 2024, 'Bolo de bolacha', 6, 6], ['Natal', 2025, 'Bolo de bolacha', 7, 6],
-  ['Natal', 2024, 'Bolo de bolacha especial', 4, 4], ['Natal', 2025, 'Bolo de bolacha especial', 5, 5],
-  ['Ano Novo', 2024, 'Bolo-rei', 6, 5], ['Ano Novo', 2025, 'Bolo-rei', 6, 6],
-  ['Ano Novo', 2024, 'Sonhos', 50, 42], ['Ano Novo', 2025, 'Sonhos', 55, 50],
-  ['Ano Novo', 2024, 'Filhós', 40, 31], ['Ano Novo', 2025, 'Filhós', 40, 38],
-  ['Páscoa', 2024, 'Folar', 30, 26], ['Páscoa', 2025, 'Folar', 28, 28],
-  ['Páscoa', 2024, 'Pão de ló', 8, 6], ['Páscoa', 2025, 'Pão de ló', 8, 7],
+  ['Natal', Y - 3, 'Bolo-rei', 12, 10], ['Natal', Y - 2, 'Bolo-rei', 11, 9], ['Natal', Y - 1, 'Bolo-rei', 10, 8],
+  ['Natal', Y - 3, 'Bolo-rei de chocolate', 6, 6], ['Natal', Y - 2, 'Bolo-rei de chocolate', 8, 7], ['Natal', Y - 1, 'Bolo-rei de chocolate', 8, 8],
+  ['Natal', Y - 3, 'Torta de noz', 5, 4], ['Natal', Y - 2, 'Torta de noz', 5, 5], ['Natal', Y - 1, 'Torta de noz', 6, 5],
+  ['Natal', Y - 3, 'Pão de ló', 10, 7], ['Natal', Y - 2, 'Pão de ló', 12, 10], ['Natal', Y - 1, 'Pão de ló', 12, 9],
+  ['Natal', Y - 3, 'Bolo de bolacha', 6, 5], ['Natal', Y - 2, 'Bolo de bolacha', 6, 6], ['Natal', Y - 1, 'Bolo de bolacha', 7, 6],
+  ['Natal', Y - 2, 'Bolo de bolacha especial', 4, 4], ['Natal', Y - 1, 'Bolo de bolacha especial', 5, 5],
+  ['Ano Novo', Y - 2, 'Bolo-rei', 6, 5], ['Ano Novo', Y - 1, 'Bolo-rei', 6, 6],
+  ['Ano Novo', Y - 2, 'Sonhos', 50, 42], ['Ano Novo', Y - 1, 'Sonhos', 55, 50],
+  ['Ano Novo', Y - 2, 'Filhós', 40, 31], ['Ano Novo', Y - 1, 'Filhós', 40, 38],
+  ['Páscoa', Y - 2, 'Folar', 30, 26], ['Páscoa', Y - 1, 'Folar', 28, 28],
+  ['Páscoa', Y - 2, 'Pão de ló', 8, 6], ['Páscoa', Y - 1, 'Pão de ló', 8, 7],
 ];

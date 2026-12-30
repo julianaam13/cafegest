@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './auth.jsx';
+import { ConfirmHost } from './ui.jsx';
 import './styles.css';
 
 // Service worker: guarda a aplicação no telemóvel para abrir sem ligação (checklist de compras).
@@ -16,6 +17,7 @@ createRoot(document.getElementById('root')).render(
     <BrowserRouter>
       <AuthProvider>
         <App />
+        <ConfirmHost />
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,

@@ -1,0 +1,28 @@
+Testes do frontend (fila sem rede, unidades, avisos de preço)
+Comando: cd frontend && npm test
+Data: 2026-12-29 23:26 WET · Node v22.23.5
+
+✔ a fila sobrevive a "recarregar" (nova instância sobre o mesmo armazenamento) (0.936582ms)
+✔ o mesmo produto não entra duas vezes: atualiza a quantidade e mantém o op_id (1.136136ms)
+✔ sem ligação: o envio falha, nada se perde e o op_id mantém-se para a repetição (1.250907ms)
+✔ envio com sucesso esvazia a fila; "duplicate" também conta como feito (0.247476ms)
+✔ compra recusada vai para a lista de erros, sem bloquear as outras (0.303743ms)
+✔ resposta parcial do servidor: o que ficou sem resposta continua na fila (0.215243ms)
+✔ o envio leva só o necessário (op_id, produto, quantidade e preço se houver) (0.236991ms)
+✔ dados corrompidos ou armazenamento cheio/bloqueado não rebentam (0.223251ms)
+✔ cópia da lista: guarda e recupera, por semana (0.247186ms)
+✔ preço fora do normal (needs_confirm / rejected): sai da fila e fica "por rever" com os motivos (0.648803ms)
+✔ telemóvel com o acesso terminado: as compras da checklist sem login não se enviam nem entram depois (0.287447ms)
+✔ telemóvel: as mesmas regras de preço do servidor (100 €, último preço, +30%/-30%, 3x, total 300 €) (0.851722ms)
+✔ abaixo de 1 kg / 1 l mostra g / ml; de 1 para cima fica igual (0.763371ms)
+✔ unidades que não são kg nem l não mudam (0.119737ms)
+✔ conversão de volta para a unidade base ao gravar (0.532346ms)
+✔ embalagens: 480 un = 20 grades; 30 un = 1 caixa; sem embalagem fica só a quantidade (0.307435ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 146.894076

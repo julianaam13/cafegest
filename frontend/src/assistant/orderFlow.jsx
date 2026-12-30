@@ -62,7 +62,7 @@ export function orderFlows(bot) {
     const usual = item.usual ? Number(item.usual) : null;
     if (usual) {
       const pack = item.packName || 'caixa';
-      h.askNumber(`Quantas ${unitLabel(pack, 2)} de "${item.name}" (${pack} de ${fmtQty(usual, item.unit)})?`, {
+      h.askNumber(`${['caixa', 'grade', 'embalagem', 'garrafa', 'lata'].includes(pack) ? 'Quantas' : 'Quantos'} ${unitLabel(pack, 2)} de "${item.name}" (${pack} de ${fmtQty(usual, item.unit)})?`, {
         placeholder: 'Ex.: 2',
         onAnswer: (n) => confirmOrder(n * usual),
       });

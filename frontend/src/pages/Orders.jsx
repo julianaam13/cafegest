@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { get, patch, post, put } from '../api.js';
-import { Alert, Badge, Field, InfoTip, Loading, Modal, RowMenu, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, Field, InfoTip, Loading, Modal, RowMenu, UNITS, SelectOther, fmtDateTime, fmtEur, fmtNum, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { displayUnit, fmtPack, fmtQty, toBase, unitLabel } from '../lib/units.js';
 import { whyShort, whyText } from '../lib/orderWhy.js';
 import { fmtDate } from '../ui.jsx';
@@ -19,11 +20,11 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // Grupo de um fornecedor que abre e fecha (fechado por omissão, para a página não encher). Fica como o
 // utilizador o deixou quando a lista se atualiza (ex.: depois de "Chegou"); a pesquisa abre-o.
-function SupGroup({ title, count, info, actions, children, open = false }) {
+function SupGroup({ title, count, info, actions, children, open = false, group }) {
   const [isOpen, setOpen] = useState(open);
   useEffect(() => { if (open) setOpen(true); }, [open]);
   return (
-    <details className="sup-group" open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="sup-group" data-group={group} open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <span className="sup-title"><strong>{title}</strong> <span className="muted">{count}</span></span>
         {info && <span className="muted small-text sup-info">{info}</span>}
@@ -40,6 +41,15 @@ export default function Orders({ creating, setCreating, search = '' }) {
   const alerts = useLoad(() => get('/alerts'));
   const daily = useLoad(() => get('/deliveries/today'));
   const dailyHist = useLoad(() => get('/deliveries/history?days=30'));
+  // Vindo do Início (?abrir=chegar:Padaria ou encomendar:Talho): abre esse fornecedor e mostra-o
+  const [params] = useSearchParams();
+  const target = params.get('abrir') || '';
+  const ready = !!(list.data && alerts.data && daily.data);
+  useEffect(() => {
+    if (!target || !ready) return;
+    const el = [...document.querySelectorAll('[data-group]')].find((x) => x.dataset.group === target);
+    if (el) setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+  }, [target, ready]);
   const [noting, setNoting] = useState(null); // encomenda com a nota a editar
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
@@ -53,7 +63,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
 
   async function setStatus(o, status, unitPrice, confirmPrice = false) {
     if (status === 'recebido' && unitPrice === undefined) { setReceiving({ order: o }); return; } // pergunta o preço primeiro
-    if (status === 'cancelado' && !window.confirm(`Cancelar a encomenda de "${o.item_name}"?`)) return;
+    if (status === 'cancelado' && !(await askConfirm(`Cancelar a encomenda de "${o.item_name}"?`, { yes: 'Cancelar encomenda', no: 'Voltar', danger: true, title: 'Cancelar encomenda' }))) return;
     try {
       const r = await patch(`/orders/${o.id}/status`, { status, ...(unitPrice ? { unit_price: unitPrice } : {}), ...(confirmPrice ? { confirm_price: true } : {}) });
       setReceiving(null);
@@ -68,7 +78,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
   }
 
   async function stopDaily(r) {
-    if (!window.confirm(`Deixar de receber ${r.name} todos os dias?`)) return;
+    if (!await askConfirm(`Deixar de receber ${r.name} todos os dias?`, { yes: 'Deixar de receber', no: 'Voltar', danger: true, title: 'Entrega diária' })) return;
     try { await put(`/deliveries/daily/${r.product_id}`, { qty: 0 }); say('success', `${r.name}: entrega diária parada.`); reloadAll(); } catch (e) { say('error', e.message); }
   }
 
@@ -102,7 +112,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
   for (const r of dailyRows) if (r.received == null && matches(q, r.name, r.supplier_name)) arrOf(r.supplier_name).daily.push(r);
   const arriving = [...arr.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt'));
   const nArriving = arriving.reduce((n, g) => n + g.orders.length + g.daily.length, 0);
-  const doneToday = dailyRows.filter((r) => r.received != null);
+  const doneToday = dailyRows.filter((r) => r.received != null && matches(q, r.name, r.supplier_name));
 
   // Entregas diárias combinadas, por fornecedor
   const comb = new Map();
@@ -123,7 +133,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
             )}
             {nToOrder === 0 && <p className="muted">{q ? 'Nada encontrado.' : 'Nada por encomendar.'}</p>}
             {toOrder.map((g) => (
-              <SupplierToOrder key={g.supplier_id || 0} g={g} sup={supplierInfo(g.supplier_id)} onStatus={setStatus} onNote={setNoting} open={!!q}
+              <SupplierToOrder key={g.supplier_id || 0} g={g} sup={supplierInfo(g.supplier_id)} onStatus={setStatus} onNote={setNoting} open={!!q || target === `encomendar:${g.supplier_name}`}
                 onDone={(t) => { say('success', t); reloadAll(); }} onError={(t) => say('error', t)} />
             ))}
           </section>
@@ -132,7 +142,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
             <h2>A chegar <span className="count">{nArriving}</span></h2>
             {nArriving === 0 && <p className="muted">{q ? 'Nada encontrado.' : 'Nada à espera de chegar.'}</p>}
             {arriving.map((g) => (
-              <Arriving key={g.name} g={g} onStatus={setStatus} onNote={setNoting} open={!!q}
+              <Arriving key={g.name} g={g} onStatus={setStatus} onNote={setNoting} open={!!q || target === `chegar:${g.name}`}
                 onDone={(t) => { say('success', t); reloadAll(); }} onError={(t) => say('error', t)} />
             ))}
             {doneToday.length > 0 && (
@@ -141,7 +151,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
           </section>
 
           <section className="card">
-            <h2>Entregas diárias combinadas <span className="count">{dailyRows.length}</span></h2>
+            <h2>Entregas diárias combinadas <span className="count">{[...comb.values()].reduce((n, rows) => n + rows.length, 0)}</span></h2>
             <p className="muted small-text">O que cada fornecedor traz todos os dias. Aparece em "A chegar" todos os dias; para combinar uma nova, use "+ Nova encomenda" → "Todos os dias".</p>
             {comb.size === 0 && <p className="muted">{q ? 'Nada encontrado.' : 'Nenhuma entrega diária combinada.'}</p>}
             {[...comb.entries()].sort((a, b) => a[0].localeCompare(b[0], 'pt')).map(([sup, rows]) => (
@@ -161,7 +171,7 @@ export default function Orders({ creating, setCreating, search = '' }) {
 
           {/* Histórico: fechado por omissão, abre como os grupos dos fornecedores */}
           <details className="card collapsible history-card" open={showHistory} onToggle={(e) => setShowHistory(e.currentTarget.open)}>
-            <summary><h2>Histórico <span className="count">{history.length + (dailyHist.data?.length || 0)}</span></h2></summary>
+            <summary><h2>Histórico <span className="count">{history.filter((o) => matches(q, o.item_name, o.supplier_name)).length + (dailyHist.data || []).filter((d) => matches(q, d.name, d.supplier_name)).length}</span></h2></summary>
             {showHistory && (() => {
               // encomendas recebidas / canceladas e as entregas diárias (chegou / não chegou), da mais recente para a mais antiga
               const items = [
@@ -246,7 +256,7 @@ function SupplierToOrder({ g, sup, onStatus, onNote, onDone, onError, open }) {
 
   const n = g.orders.length + g.suggestions.length;
   return (
-    <SupGroup title={g.supplier_name} count={plural(n, 'produto', 'produtos')} open={open}
+    <SupGroup title={g.supplier_name} group={`encomendar:${g.supplier_name}`} count={plural(n, 'produto', 'produtos')} open={open}
       info={sup ? [sup.phone, sup.delivery_days && `entrega: ${sup.delivery_days}`].filter(Boolean).join(' · ') : null}>
       {g.orders.map((o) => (
         <div key={`o${o.id}`} className="order-row">
@@ -297,7 +307,7 @@ function Arriving({ g, onStatus, onNote, onDone, onError, open }) {
   }
   const n = g.orders.length + g.daily.length;
   return (
-    <SupGroup title={g.name} count={`${plural(n, 'produto', 'produtos')}${g.daily.length ? ' · entrega diária' : ''}`} open={open}
+    <SupGroup title={g.name} group={`chegar:${g.name}`} count={`${plural(n, 'produto', 'produtos')}${g.daily.length ? ' · entrega diária' : ''}`} open={open}
       actions={g.daily.length > 1 && <button className="btn small primary" disabled={busy} onClick={() => arrived(g.daily)}>Chegou tudo</button>}>
       {g.orders.map((o) => (
         <div key={o.id} className="order-row">

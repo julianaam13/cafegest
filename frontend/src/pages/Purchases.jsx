@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, get, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Field, InfoTip, Loading, Modal, PageHead, RowMenu, Toolbar, downloadBlob, useLoad, Notice } from '../ui.jsx';
+import { Alert, Field, InfoTip, Loading, Modal, PageHead, RowMenu, Toolbar, downloadBlob, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { buildShoppingPdf, shoppingText } from '../lib/shoppingPdf.js';
 import { fmtQty } from '../lib/units.js';
 import { ProductSearch, dayShort } from '../lib/recipeTools.jsx';
@@ -84,7 +84,7 @@ function Shopping({ asking, setAsking, setTools, search = '' }) {
   const range = d ? (d.start === d.end ? `Para ${dayShort(d.start)}` : `De ${dayShort(d.start)} a ${dayShort(d.end)}`) : '';
 
   const title = `Lista de compras — ${range.toLowerCase()}`;
-  const groups = () => [{ supplier: 'Supermercado', lines: lines.map((l) => ({ name: l.name, qty: l.to_buy == null ? '' : fmtQty(l.to_buy, l.unit), unit: '' })) }];
+  const groups = () => [{ supplier: 'Supermercado', lines: lines.map((l) => ({ name: l.name, qty: l.to_buy == null ? 'quantidade por definir' : fmtQty(l.to_buy, l.unit), unit: '' })) }];
   async function pdf() {
     try { downloadBlob(`lista-compras-${d.start}.pdf`, await buildShoppingPdf({ title, groups: groups() })); } catch (e) { setKind('error'); setMsg(e.message || 'Não foi possível gerar o PDF.'); }
   }
@@ -97,7 +97,7 @@ function Shopping({ asking, setAsking, setTools, search = '' }) {
   useEffect(() => { setTools(d ? { range, missing, ...(lines.length ? { pdf, copy } : {}) } : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function cancelRequest(l) {
-    if (!window.confirm(`Tirar o pedido de ${l.name} da lista?`)) return;
+    if (!await askConfirm(`Tirar o pedido de ${l.name} da lista?`, { yes: 'Tirar pedido', no: 'Voltar', danger: true, title: 'Tirar pedido' })) return;
     try { await del(`/shopping-requests/${l.request.id}`); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
   }
   // Produto por nível: o gerente diz quanto comprar (fica um pedido com essa quantidade)

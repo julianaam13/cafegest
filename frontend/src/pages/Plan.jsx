@@ -3,8 +3,7 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import {
-  Alert, Badge, Field, Loading, Modal, PageHead, Toolbar, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, Notice,
-} from '../ui.jsx';
+  Alert, Badge, Field, Loading, Modal, PageHead, Toolbar, WEEKDAYS, addDays, fmtDate, fmtEur, fmtNum, mondayOf, todayLocal, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 import {
   ChangeWhen, ConflictChoices, IngredientRows, addToPlan, buildItems, dayLong, dayShort, norm, okQty, rowFromPerDose, sameItems, copyConflictsOf, mergePrevWeek, toNum,
@@ -94,6 +93,7 @@ function WeekPlan({ week, canEdit, showItems }) {
   async function save() {
     if (dup) { setKind('error'); setMsg('Há um prato repetido no mesmo dia: escolha o que fazer antes de guardar.'); return; }
     if (entries.some((e) => !e.recipe_id)) { setKind('error'); setMsg('Escolha o prato em todas as refeições (ou remova as que ficaram vazias).'); return; }
+    if (entries.some((e) => kindOf(e.recipe_id) !== 'diario' && !(Number(e.portions) >= 1))) { setKind('error'); setMsg('Escreva o número de doses em todas as refeições.'); return; }
     try {
       await put(`/plans/${week}`, { entries, rev: plan.data?.rev });
       setKind('success'); setMsg('Plano guardado.'); setDirty(false); setEditMode(false); plan.reload();
@@ -176,8 +176,11 @@ function WeekPlan({ week, canEdit, showItems }) {
                             {recipes.data.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                           </select>
                           {kindOf(e.recipe_id) === 'diario' ? <span className="muted small-text">por dia</span> : (
-                            <input type="number" min="1" value={e.portions} aria-label="Doses"
-                              onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: Number(ev.target.value) } : x))} />
+                            <span className="entry-doses">
+                              <input type="number" min="1" value={e.portions} aria-label="Doses"
+                                onChange={(ev) => edit(entries.map((x, j) => j === idx ? { ...x, portions: ev.target.value === '' ? '' : Number(ev.target.value) } : x))} />
+                              <span className="muted small-text">doses</span>
+                            </span>
                           )}
                           <button className="icon" aria-label="Remover" onClick={() => { edit(entries.filter((_, j) => j !== idx)); setDup(null); }}>✕</button>
                         </>
@@ -338,7 +341,7 @@ function Recipes({ canEdit, openId }) {
   useEffect(() => { if (openId) open({ id: openId }); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function remove(r) {
-    if (!window.confirm(`Apagar a receita "${r.name}"? Também sai dos planos semanais.`)) return;
+    if (!await askConfirm(`Apagar a receita "${r.name}"? Também sai dos planos semanais.`, { yes: 'Apagar', danger: true, title: 'Apagar receita' })) return;
     try { await del(`/recipes/${r.id}`); setViewing(null); setKind('success'); setMsg('Receita apagada.'); list.reload(); } catch (e) { setKind('error'); setMsg(e.message); }
   }
 

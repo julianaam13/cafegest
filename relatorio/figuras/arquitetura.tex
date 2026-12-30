@@ -1,0 +1,31 @@
+% Arquitetura do CafeGest (TikZ). O percurso de uma compra está numerado (1)-(4) e descrito no texto.
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, minimum height=9mm, fill=white, text width=#1},
+  box/.default=24mm,
+  arr/.style={-{Latex[length=2mm]}, thick},
+  lbl/.style={font=\scriptsize, align=center, inner sep=1.5pt},
+  num/.style={circle, draw, fill=white, inner sep=0.5pt, font=\scriptsize\bfseries}
+]
+  \node[box=25mm] (tel) at (-0.4,1.5)  {\textbf{Telemóvel}\\PWA, checklist\\fila sem rede};
+  \node[box=25mm] (pc)  at (-0.4,-0.5) {\textbf{PC do café}\\navegador\\\texttt{localhost:8080}};
+  \node[box=23mm] (ts)  at (4.3,1.5)  {\textbf{Tailscale serve}\\HTTPS :443};
+  \node[box=25mm] (web) at (4.3,-0.5) {\textbf{nginx}\\só 127.0.0.1:8080\\cabeçalhos segurança};
+  \node[box=25mm] (api) at (8.1,-0.5) {\textbf{backend}\\Node/Express :3000\\sessões, perfis};
+  \node[box=22mm] (db)  at (11.8,-0.5) {\textbf{MySQL 8}\\sem porta publicada};
+  \node[box=22mm] (bk)  at (11.8,1.5)  {\textbf{backup}\\mysqldump diário};
+
+  \begin{scope}[on background layer]
+    \node[draw, dashed, rounded corners=3pt, inner sep=6pt, fit=(ts)(web)(api)(db)(bk),
+      label={[font=\scriptsize]below:{PC do café (Docker Compose); a BD está numa rede interna: só o backend e o backup lhe chegam}}] {};
+  \end{scope}
+
+  \draw[arr] (tel) -- node[lbl, above, pos=0.4]{WireGuard\\(Tailscale)} node[num, below=1pt, pos=0.4]{2} (ts);
+  \draw[arr] (ts)  -- node[lbl, right]{proxy} (web);
+  \draw[arr] (pc)  -- node[lbl, above, pos=0.4]{HTTP\\local} (web);
+  \draw[arr] (web) -- node[lbl, above]{\texttt{/api}} (api);
+  \draw[arr] (api) -- node[lbl, above]{SQL} node[num, below=1pt]{3} (db);
+  \draw[arr] (bk)  -- (db);
+  \node[num] at (tel.north west) {1};
+  \node[num] at (api.north west) {4};
+\end{tikzpicture}

@@ -1,7 +1,9 @@
-# Plano de testes (formulário, ponto 7)
+# Plano de testes
 
 Resultados guardados em `evidencias/`. Tipos de teste: **U** unitário (regras puras), **A** API com BD simulada
-(`npm test`), **I** integração com a aplicação e MySQL reais (`npm run test:e2e`), **S** script de sistema.
+(`npm test`), **I** integração com a aplicação e a base de dados reais (`npm run test:e2e`), **S** script de sistema.
+Nas tabelas das rondas, **E2E** (`fase3` a `fase7`) é o percurso no browser automatizado (Playwright) feito durante o
+desenvolvimento, como gerente e como gestor de stock, no PC e com o ecrã de um telemóvel.
 
 ## Caso normal — "registo e atualização do stock"
 
@@ -21,7 +23,7 @@ Resultados guardados em `evidencias/`. Tipos de teste: **U** unitário (regras p
 | Com a BD em baixo a API devolve **503** com mensagem clara e `Retry-After`; não rebenta | A `FALHA da BD…`, S `scripts/teste-falha-bd.sh` |
 | Recupera sozinha quando a BD volta | A (mesmo teste), S (mesmo script) |
 | Recuperar dados a partir de cópia após perda | S `scripts/teste-backup-restore.sh` |
-| Evidência já obtida | `evidencias/execucao-inicial/falha-bd-e-restauro.txt` |
+| Evidência | `evidencias/falha-bd-e-restauro.txt` |
 
 ## Caso-limite — "quantidades inválidas"
 
@@ -34,15 +36,23 @@ aparece em vermelho no próprio formulário. Também: vendido + sobras > comprad
 
 Permissões por perfil (A, I) · bloqueio após 5 falhas e desbloqueio (I) · não revela se o utilizador existe (A) ·
 hashes nunca saem da API (A, I) · SQL injection (A, I) · 20 saídas simultâneas nunca deixam stock negativo (I) ·
-auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparacao-modos-utilizadores.txt`).
+auditoria regista as ações (I).
 
-## Resultados obtidos até agora
+## Resultados (última execução)
 
-- `npm test`: **47/47** passam (`evidencias/execucao-inicial/testes-unitarios-e-api.txt`).
-- `npm run test:e2e`: **12/12** passam, repetido 4 vezes seguidas (`testes-integracao.txt`).
-- **Ambiente dessas execuções:** MariaDB 10.11 (não MySQL 8) e backend a correr diretamente com Node, **sem Docker**
-  (o ambiente de desenvolvimento não tinha Docker). Os scripts `teste-falha-bd.sh` e `teste-backup-restore.sh` e o
-  `docker-compose.yml` ainda **não foram executados** — corra-os no seu computador e guarde as evidências que geram.
+| Conjunto | Resultado | Evidência |
+|---|---|---|
+| Backend: `cd backend && npm test` | **123/123** | `evidencias/testes-backend.txt` |
+| Frontend: `cd frontend && npm test` | **16/16** | `evidencias/testes-frontend.txt` |
+| Integração: `npm run test:e2e` contra a aplicação real | **12/12** | `evidencias/testes-integracao.txt` |
+| Falha da BD, recuperação e restauro de uma cópia | 503 com a BD parada, recupera sozinho, dados restaurados | `evidencias/falha-bd-e-restauro.txt` |
+| Percurso no browser (E2E `fase7`) | **32/32** | o mesmo percurso no vídeo (`video_demo/`) |
+| nmap e OWASP ZAP | ver a última tabela | `evidencias/nmap-*.txt`, `evidencias/zap-*.html` |
+
+Os testes de integração e o teste de falha correram com MariaDB 10.11 e o backend a correr diretamente com Node
+(sem Docker). O nmap e o ZAP correram com a aplicação completa em Docker Compose (MySQL 8), no PC de desenvolvimento.
+Com Docker, `scripts/teste-falha-bd.sh` e `scripts/teste-backup-restore.sh` repetem o teste de falha e guardam o
+resultado em `evidencias/`.
 
 ## Checklist de compras, acesso remoto e contrato (acrescentado)
 
@@ -68,8 +78,14 @@ auditoria regista as ações (I) · os dois modos de utilizadores (A, `comparaca
 | Alertas do stock | normal | só produtos de compra, sem encomendas | `stockrole.test.js` |
 | Preço 800 €/kg | limite | recusado: "800,00 € por kg é demasiado alto. Corrija o valor que pagou." | `pricing.test.js`, `purchases.test.js`, `frontend/test/priceCheck.test.js` |
 | Preço 3x / ⅓ do último | limite | recusado, nada gravado | `pricing.test.js`, `purchases.test.js`, E2E |
-| Preço +50% / metade do último, ou total ≥ 500 € | limite | pede "Está certo"; sem confirmar não entra no stock nem no custo | `purchases.test.js`, E2E |
+| Preço +30% / -30% do último, ou total ≥ 300 € | limite | pede "Está certo"; sem confirmar não entra no stock nem no custo | `purchases.test.js`, E2E |
 | Preço confirmado | normal | entra no stock e no custo médio | `purchases.test.js`, E2E |
+| Novo produto: custo 48 € numa água a 1 € | limite | recusado: "O custo (48,00 €) é mais do triplo do preço de venda (1,00 €)" | `forms-prices.test.js`, demo |
+| Produto, artigo feito no café ou prato abaixo do custo | limite | pede "Está certo"; sem confirmar nada é gravado | `forms-prices.test.js`, demo |
+| Preço de venda ≥ 100 € (produto ou prato) | limite | recusado | `forms-prices.test.js` |
+| Preço combinado de entrega diária fora do normal | limite | as mesmas regras das compras (recusa / pede confirmação) | `consumption.test.js` |
+| Artigo feito no café sem ingrediente suficiente | falha | "Torrada: falta Pão de forma fatiado (há 0,5 kg, são precisos 1,4 kg)"; nada sai do stock | demo |
+| Mudar depressa de dia / época (respostas fora de ordem) | limite | mostra sempre o último dia / época escolhida (respostas antigas ignoradas) | demo |
 | Servidor devolve compra por rever (telemóvel sem último preço) | falha | sai da fila, aparece em "Preços para rever" | `frontend/test/offlineQueue.test.js`, E2E |
 | Ativar checklist sem login | normal | token só uma vez; na BD só o hash; gerente não pode ativar | `backend/test/device.test.js`, E2E |
 | Fechar e abrir a app (com e sem rede) | normal | abre direto na checklist com "Entrar"; compras sem rede sincronizam | E2E |
@@ -124,6 +140,8 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 | Tosta mista vendida | normal | sai 0,07 kg de pão de forma (e fiambre, queijo, manteiga) | E2E `fase6` |
 | Épocas: sobras calculadas; vendido > comprado | limite | sobras = comprado − vendido; 400 | `api.test.js` |
 | Épocas: novo produto e encomendado | normal | fica no stock a 0; cartão a cinzento | E2E `fase6` |
+| Épocas: registo do ano atual (ex.: Ano Novo 2026 em dezembro de 2026) | limite | fica só nos Registos: não muda as sugestões nem cria cartão até ao ano seguinte | `forms-prices.test.js` |
+| Épocas: registo de um ano seguinte (ex.: 2028 em 2026) | limite | recusado: "O ano não pode ser depois de 2026." (o campo também não deixa) | `forms-prices.test.js` |
 | Checklist aberta e acesso terminado | segurança | ao marcar, bloqueia e volta ao início de sessão | E2E `fase6` |
 
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, DEFAULT_CATEGORIES, Field, InfoTip, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDateTime, fmtEur, fmtNum, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, DEFAULT_CATEGORIES, Field, InfoTip, Loading, Modal, PageHead, RowMenu, SelectOther, UNITS, fmtDateTime, fmtEur, fmtNum, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 
 const LEVELS = [['ok', 'Há'], ['pouco', 'Pouco'], ['acabou', 'Acabou']];
@@ -53,7 +53,7 @@ export default function Stock() {
   }
 
   async function remove(p) {
-    if (!window.confirm(`Apagar "${p.name}"? Esta ação não pode ser desfeita.`)) return;
+    if (!await askConfirm(`Apagar "${p.name}"? Esta ação não pode ser desfeita.`, { yes: 'Apagar', danger: true, title: 'Apagar produto' })) return;
     try { await del(`/products/${p.id}`); done('Produto apagado.'); } catch (e) { setMsg(e.message); }
   }
 

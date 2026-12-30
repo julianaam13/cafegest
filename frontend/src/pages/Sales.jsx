@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Field, Loading, Modal, PageHead, Toolbar, addDays, fmtEur, fmtNum, todayLocal, useLoad, Notice } from '../ui.jsx';
+import { Alert, Field, Loading, Modal, PageHead, Toolbar, addDays, fmtEur, fmtNum, todayLocal, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 import { norm } from '../lib/recipeTools.jsx';
 
@@ -22,7 +22,7 @@ function ProductSales() {
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('');
   const [made, setMade] = useState(false); // gerir os artigos feitos no café
-  useEffect(() => { setEdits({}); }, [date]);
+  useEffect(() => { setEdits({}); setMsg(''); }, [date]);
 
   const isToday = date === todayLocal();
   const rows = data.data ? [...data.data.rows].sort((a, b) => (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt') || a.name.localeCompare(b.name, 'pt')) : [];
@@ -112,7 +112,7 @@ function MadeItems({ onClose }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   async function remove(p) {
-    if (!window.confirm(`Apagar "${p.name}"? Deixa de aparecer nas Vendas (as vendas já registadas também são apagadas).`)) return;
+    if (!await askConfirm(`Apagar "${p.name}"? Deixa de aparecer nas Vendas (as vendas já registadas também são apagadas).`, { yes: 'Apagar', danger: true, title: 'Apagar artigo' })) return;
     setErr('');
     try { await del(`/products/${p.id}`); setMsg(`${p.name}: apagado.`); list.reload(); } catch (e) { setErr(e.message); }
   }
@@ -215,7 +215,7 @@ function DishSales() {
   const [msg, setMsg] = useState('');
   const [kind, setKind] = useState('info');
   const [search, setSearch] = useState('');
-  useEffect(() => { setEdits({}); }, [date]);
+  useEffect(() => { setEdits({}); setMsg(''); }, [date]);
 
   const [all, setAll] = useState(false); // por omissão só os pratos do plano desse dia
   useEffect(() => { setAll(false); }, [date]);

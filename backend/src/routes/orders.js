@@ -5,7 +5,7 @@ import * as v from '../lib/validate.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { applyStockMovement } from '../lib/stock.js';
 import { weightedAvgCost } from '../lib/costs.js';
-import { checkPrice, recentPrices } from '../lib/pricing.js';
+import { checkPrice, enforcePrice, recentPrices } from '../lib/pricing.js';
 
 const STATUSES = ['pendente', 'encomendado', 'recebido', 'cancelado'];
 
@@ -66,10 +66,17 @@ export default function orderRoutes({ db, config, audit, requirePerm }) {
     const price = stop || b.unit_price === undefined || b.unit_price === null || b.unit_price === ''
       ? null : v.quantity(b.unit_price, 'preço por unidade', { allowZero: true, max: 1000 });
     const rows = await db.query(
-      'SELECT p.name, p.track_mode, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
+      'SELECT p.name, p.unit, p.unit_cost, p.daily_price, p.track_mode, s.kind FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [productId]);
     if (!rows.length) throw notFound('Produto não encontrado');
     if (!stop && rows[0].track_mode !== 'quantidade') throw new HttpError(400, `${rows[0].name}: só produtos contados por quantidade podem ter entrega diária`);
     if (!stop && (rows[0].kind || 'compra') === 'compra') throw new HttpError(400, `${rows[0].name}: é de compra no supermercado; escolha um fornecedor que entregue`);
+    // Preço combinado: as mesmas regras das compras (compara com o preço combinado antes, o último pago ou o custo médio)
+    if (price !== null && price > 0) {
+      const prev = Number(rows[0].daily_price) > 0 ? [Number(rows[0].daily_price)] : await recentPrices((sql, p2) => db.query(sql, p2), productId);
+      const check = checkPrice({ unitPrice: price, qty, history: prev, unitCost: rows[0].unit_cost, unit: rows[0].unit || 'unidade' });
+      check.reasons = check.reasons.map((t) => t.replace('Confirme o valor que pagou', 'Confirme o preço combinado').replace('Corrija o valor que pagou', 'Corrija o preço combinado'));
+      enforcePrice(check, b.confirm_price === true);
+    }
     await db.query('UPDATE products SET daily_qty = ?, daily_price = ? WHERE id = ?', [qty, price, productId]);
     await audit(req, stop ? 'parar_entrega_diaria' : 'combinar_entrega_diaria', 'product', productId, stop ? null : `${qty} por dia${price !== null ? ` a ${price}` : ''}`);
     res.json({ ok: true });

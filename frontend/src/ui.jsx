@@ -24,23 +24,36 @@ export const WEEKDAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sáb
 // Carrega dados de uma função async, com estados de loading/erro e recarregar()
 export function useLoad(fn, deps = []) {
   const [state, setState] = useState({ data: null, error: '', loading: true });
+  const seq = useRef(0);
+  // Cada pedido tem um número: se um pedido antigo responder depois de um mais recente
+  // (ex.: mudar de dia ou de época depressa), a resposta antiga é ignorada.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(() => {
+    const n = ++seq.current;
     setState((s) => ({ ...s, loading: true, error: '' }));
     return fn()
-      .then((data) => setState({ data, error: '', loading: false }))
-      .catch((e) => setState({ data: null, error: e.message, loading: false }));
+      .then((data) => { if (n === seq.current) setState({ data, error: '', loading: false }); })
+      .catch((e) => { if (n === seq.current) setState({ data: null, error: e.message, loading: false }); });
   }, deps);
   useEffect(() => { run(); }, [run]);
+  // "Tentar de novo" num cartão volta a pedir tudo o que falhou na página (ex.: base de dados de volta)
+  const failed = useRef(false);
+  failed.current = !!state.error;
+  useEffect(() => {
+    const h = () => { if (failed.current) run(); };
+    window.addEventListener('cafegest:retry', h);
+    return () => window.removeEventListener('cafegest:retry', h);
+  }, [run]);
   return { ...state, reload: run };
 }
+const retryAll = () => window.dispatchEvent(new Event('cafegest:retry'));
 
 export function Loading({ state }) {
   if (state.loading && !state.data) return <p className="muted">A carregar…</p>;
   if (state.error) {
     return (
       <div className="alert error" role="alert">
-        {state.error} <button className="link" onClick={state.reload}>Tentar de novo</button>
+        {state.error} <button className="link" onClick={retryAll}>Tentar de novo</button>
       </div>
     );
   }
@@ -52,8 +65,9 @@ export function Alert({ kind = 'error', children }) {
   return <div className={`alert ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>;
 }
 
-// Mensagem de resultado de uma ação. Sucesso/informação: pequena notificação no canto, que desaparece
-// sozinha ao fim de ~5 s (ou no ✕) e não volta ao mudar de página. Erro: fica no topo até ser fechado.
+// Mensagem de resultado de uma ação: pequena notificação no canto, sempre à vista (mesmo com a página
+// descida). Sucesso/informação desaparece sozinha ao fim de ~5 s (ou no ✕); erro fica até ser fechado
+// ou até à ação seguinte.
 export function Notice({ kind = 'info', children, ms = 5000 }) {
   const [hidden, setHidden] = useState(false);
   useEffect(() => { setHidden(false); }, [children]);
@@ -64,8 +78,31 @@ export function Notice({ kind = 'info', children, ms = 5000 }) {
   }, [children, kind, ms]);
   if (!children || hidden) return null;
   const close = <button type="button" className="icon toast-close" aria-label="Fechar" onClick={() => setHidden(true)}>✕</button>;
-  if (kind === 'error') return <div className="alert error closable" role="alert">{children}{close}</div>;
-  return <div className={`toast ${kind}`} role="status">{children}{close}</div>;
+  return <div className={`toast ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}{close}</div>;
+}
+
+// Confirmação com uma janela da app (em vez da janela do browser): `if (!(await askConfirm('…'))) return;`
+let confirmOpen = null;
+export function askConfirm(text, { yes = 'Confirmar', no = 'Cancelar', danger = false, title = 'Confirmar' } = {}) {
+  return new Promise((resolve) => {
+    if (!confirmOpen) { resolve(window.confirm(text)); return; }
+    confirmOpen({ text, yes, no, danger, title, resolve });
+  });
+}
+export function ConfirmHost() {
+  const [req, setReq] = useState(null);
+  useEffect(() => { confirmOpen = setReq; return () => { confirmOpen = null; }; }, []);
+  if (!req) return null;
+  const done = (v) => { req.resolve(v); setReq(null); };
+  return (
+    <Modal title={req.title} onClose={() => done(false)} size="confirm">
+      <p className="confirm-text">{req.text}</p>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={() => done(false)}>{req.no}</button>
+        <button type="button" className={`btn ${req.danger ? 'danger solid' : 'primary'}`} autoFocus onClick={() => done(true)}>{req.yes}</button>
+      </div>
+    </Modal>
+  );
 }
 
 export function Modal({ title, onClose, children, wide, size }) {

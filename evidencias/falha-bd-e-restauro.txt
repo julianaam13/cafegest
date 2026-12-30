@@ -1,0 +1,24 @@
+=== Falha da base de dados e restauro ===
+Data: 2026-12-29 23:26 WET
+Ambiente: MariaDB 10.11.14 e backend Node a correr diretamente (sem Docker),
+com os dados de demonstração. Com Docker, os scripts scripts/teste-falha-bd.sh e scripts/teste-backup-restore.sh
+fazem o mesmo e guardam o resultado em evidencias/.
+
+1. BD ligada
+   GET /api/products -> HTTP 200
+2. Cópia de segurança (mysqldump | gzip) -> 46179 bytes; produtos: 153, vendas: 5220
+3. FALHA: base de dados parada
+   GET /api/health   -> HTTP 503 {"status":"degraded","db":"down"}
+   GET /api/products -> HTTP 503, cabeçalho Retry-After: 10
+        {"error":"Base de dados indisponível. Tente novamente dentro de instantes.","code":"DB_UNAVAILABLE"}
+   POST /api/auth/login -> HTTP 503 {"error":"Base de dados indisponível. Tente novamente dentro de instantes.","code":"DB_UNAVAILABLE"}
+   Processo do backend continua a correr: sim
+4. RECUPERAÇÃO: base de dados religada (sem reiniciar o backend)
+   GET /api/health   -> HTTP 200 {"status":"ok","db":"up","ready":true}
+   GET /api/products -> HTTP 200 (mesmo token de sessão)
+5. DESASTRE simulado: apagar as vendas e os movimentos de stock
+   antes:  vendas=5220 movimentos=137
+   depois: vendas=0 movimentos=0
+   restaurar (gunzip | mysql):
+   restaurado: vendas=5220 movimentos=137 produtos=153
+   GET /api/sales/stats?period=week -> HTTP 200

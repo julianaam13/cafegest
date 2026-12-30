@@ -137,10 +137,12 @@ paths:
               properties:
                 qty: { type: number, nullable: true, description: 'Quantidade por dia' }
                 unit_price: { type: number, nullable: true }
+                confirm_price: { type: boolean, description: 'Confirma um preço combinado fora do normal' }
       responses:
         '200': { description: OK }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: 'Preço fora do normal: details.code = PRICE_CONFIRM; nada é gravado até reenviar com confirm_price' }
   /shopping-list:
     get:
       tags: [Compras]
@@ -328,6 +330,8 @@ paths:
         O nome, o preço e o modo de preparação mudam já. Os ingredientes passam a valer a partir de valid_from
         (hoje por omissão); os dias anteriores continuam com a versão antiga. Se já houver uma alteração marcada
         para mais tarde, responde 409 (code RECIPE_LATER_VERSION) até se enviar replace_future ou keep_future.
+        Preço de venda ≥ 100 € é recusado (400); abaixo do custo por dose responde 409 (code PRICE_CONFIRM)
+        até se enviar confirm_price.
       requestBody:
         required: true
         content:
@@ -341,6 +345,8 @@ paths:
                 valid_from: { type: string, format: date }
                 replace_future: { type: boolean }
                 keep_future: { type: boolean }
+                sale_price: { type: number, nullable: true }
+                confirm_price: { type: boolean }
       responses:
         '200': { description: Guardada }
         '400': { $ref: '#/components/responses/BadRequest' }

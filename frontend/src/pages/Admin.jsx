@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { del, get, patch, post } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, Loading, Modal, PageHead, fmtDateTime, roleLabel, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, Field, Loading, Modal, PageHead, fmtDateTime, roleLabel, useLoad, Notice, askConfirm } from '../ui.jsx';
 
 // Só o gerente: contas de utilizadores e registo de auditoria (quem fez o quê)
 export default function Admin() {
@@ -121,7 +121,7 @@ function DeviceSessions({ onChange }) {
   const list = useLoad(() => get('/device-sessions'));
   const [error, setError] = useState('');
   async function revoke(d) {
-    if (!window.confirm(`Terminar "${d.device || 'telemóvel'}"? Esse telemóvel deixa de abrir a checklist sem login.`)) return;
+    if (!await askConfirm(`Terminar "${d.device || 'telemóvel'}"? Esse telemóvel deixa de abrir a checklist sem login.`, { yes: 'Terminar', danger: true, title: 'Terminar acesso' })) return;
     try { await del(`/device-sessions/${d.id}`); list.reload(); onChange(); } catch (err) { setError(err.message); }
   }
   return (

@@ -7,7 +7,7 @@ import { LEVELS, MOVEMENT_TYPES } from '../lib/logic.js';
 import { weightedAvgCost } from '../lib/costs.js';
 import { applyStockMovement } from '../lib/stock.js';
 import { can } from '../permissions.js';
-import { PRICE_MAX_UNIT } from '../lib/pricing.js';
+import { PRICE_MAX_UNIT, checkSalePrice, enforcePrice } from '../lib/pricing.js';
 
 const PRODUCT_COLS = `p.id, p.name, p.category, p.unit, p.qty, p.for_sale, p.sale_price,
        p.track_mode, p.stock_level, p.unit_cost, p.pack_size, p.pack_name, p.daily_qty, p.supplier_id,
@@ -48,6 +48,19 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     if (!Array.isArray(b.components)) return null;
     if (b.components.length > 20) throw new HttpError(400, 'Demasiados ingredientes');
     return b.components.map((c, i) => ({ product_id: v.id(c?.product_id, `ingrediente ${i + 1}`), qty: v.quantity(c?.qty, `ingrediente ${i + 1}: quantidade`, { max: 1000 }) }));
+  }
+  // Custo e preço de venda coerentes (artigo feito no café: o custo é a soma dos ingredientes)
+  async function checkPrices(q, { forSale, salePrice, unitCost, comps, unit, confirmed }) {
+    let cost = unitCost;
+    let costLabel = 'custo';
+    if (comps && comps.length) {
+      const ids = comps.map((c) => c.product_id);
+      const rows = await q(`SELECT id, unit_cost FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`, ids);
+      const by = new Map((rows || []).map((x) => [x.id, Number(x.unit_cost) || 0]));
+      cost = Math.round(comps.reduce((n, c) => n + c.qty * (by.get(c.product_id) || 0), 0) * 100) / 100;
+      costLabel = 'custo dos ingredientes';
+    }
+    enforcePrice(checkSalePrice({ salePrice: forSale ? salePrice : null, unitCost: cost, unit, costLabel }), confirmed);
   }
   async function saveComponents(q, id, comps) {
     if (!comps) return;
@@ -179,9 +192,11 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const dailyQty = optQty(b.daily_qty, 'entrega diária', { max: 100000 });
     const comps = componentsOf(b);
     const unitCost = can(req.user.role, 'costs:read') ? (costOf(b) ?? null) : null;
+    const confirmed = b.confirm_price === true;
 
     const id = await db.tx(async (q) => {
       await assertCanEdit(req, q, { supplierId });
+      await checkPrices(q, { forSale, salePrice, unitCost, comps: trackMode === 'sem_stock' ? comps : null, unit, confirmed });
       const ins = await q(
         'INSERT INTO products (name, category, unit, qty, supplier_id, for_sale, sale_price, track_mode, unit_cost, pack_size, pack_name, daily_qty) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)',
         [name, category, unit, supplierId, forSale ? 1 : 0, salePrice, trackMode, unitCost, pack.size, pack.name, dailyQty],
@@ -213,6 +228,11 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
     const comps = componentsOf(b);
 
     await assertCanEdit(req, (sql, p2) => db.query(sql, p2), { productId: id, supplierId });
+    const unitCost = isManager(req) ? costOf(b) : undefined; // corrigir o custo à mão: só o gerente
+    {
+      const cur = unitCost !== undefined ? unitCost : (await db.query('SELECT unit_cost FROM products WHERE id = ?', [id]))?.[0]?.unit_cost ?? null;
+      await checkPrices((sql, p2) => db.query(sql, p2), { forSale, salePrice, unitCost: cur, comps: trackMode === 'sem_stock' ? comps : null, unit, confirmed: b.confirm_price === true });
+    }
     await db.tx(async (q) => {
       const result = await q(
         `UPDATE products SET name = ?, category = ?, unit = ?, supplier_id = ?, for_sale = ?, sale_price = ?, track_mode = ?, pack_size = ?, pack_name = ?${dailyQty === undefined ? '' : ', daily_qty = ?'} WHERE id = ?`,
@@ -221,7 +241,6 @@ export default function productRoutes({ db, config, audit, requirePerm }) {
       if (result.affectedRows === 0) throw notFound('Produto não encontrado');
       await saveComponents(q, id, comps);
     });
-    const unitCost = isManager(req) ? costOf(b) : undefined; // corrigir o custo à mão: só o gerente
     if (unitCost !== undefined) await db.query('UPDATE products SET unit_cost = ? WHERE id = ?', [unitCost, id]);
     await audit(req, 'editar_produto', 'product', id, name);
     res.json({ ok: true });

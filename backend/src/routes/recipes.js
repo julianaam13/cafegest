@@ -4,6 +4,7 @@ import * as v from '../lib/validate.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { can } from '../permissions.js';
 import { recipeCost, weeklyNeeds, weeklyPortions } from '../lib/costs.js';
+import { checkSalePrice, enforcePrice } from '../lib/pricing.js';
 import { todayStr } from '../lib/http.js';
 import { BASE_DATE, currentItems, groupVersions, impactOf, versionAt } from '../lib/recipeVersions.js';
 
@@ -40,6 +41,19 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     const weekly = b.weekly_portions === undefined || b.weekly_portions === null || b.weekly_portions === '' ? null : v.integer(b.weekly_portions, 'pratos por semana', { min: 0, max: 100000 });
     const kind = b.kind === undefined || b.kind === null || b.kind === '' ? 'prato' : v.oneOf(b.kind, KINDS, 'tipo');
     return { name, instructions, items, price, weekly, kind };
+  }
+
+  // Preço de venda do prato: recusado se absurdo; pede confirmação se fica abaixo do custo por dose
+  async function checkRecipePrice(rec, confirmed) {
+    if (rec.price === null || rec.kind === 'diario') return;
+    let cost = null;
+    if (rec.items.length) {
+      const ids = rec.items.map((i) => i.product_id);
+      const rows = await db.query(`SELECT id, unit_cost FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`, ids);
+      const by = new Map((rows || []).map((x) => [x.id, x.unit_cost]));
+      cost = recipeCost(rec.items.map((i) => ({ qty: i.qty, unit_cost: by.get(i.product_id) ?? null }))).cost || null;
+    }
+    enforcePrice(checkSalePrice({ salePrice: rec.price, unitCost: cost, costLabel: 'custo por dose' }), confirmed);
   }
 
   async function writeItems(q, recipeId, items, validFrom = BASE_DATE) {
@@ -101,8 +115,11 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
   // Quantidade média por dose de cada produto nas receitas atuais (sugestão ao escrever uma receita)
   r.get('/recipes/ingredient-averages', requirePerm('recipes:read'), ah(async (req, res) => {
     const items = await itemsToday('ri.recipe_id, ri.valid_from, ri.product_id, ri.qty, p.unit');
+    // Os acompanhamentos de todos os dias guardam a quantidade por dia (não por dose): não entram na média.
+    const daily = new Set((await db.query("SELECT id FROM recipes WHERE kind = 'diario'")).map((x) => x.id));
     const by = new Map();
     for (const it of items) {
+      if (daily.has(it.recipe_id)) continue;
       const x = by.get(it.product_id) || { product_id: it.product_id, unit: it.unit, sum: 0, n: 0 };
       x.sum += Number(it.qty); x.n += 1;
       by.set(it.product_id, x);
@@ -189,6 +206,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
 
   r.post('/recipes', requirePerm('recipes:write'), ah(async (req, res) => {
     const rec = parseBody(req.body || {});
+    await checkRecipePrice(rec, req.body?.confirm_price === true);
     const id = await db.tx(async (q) => {
       const ins = await q('INSERT INTO recipes (name, instructions, sale_price, weekly_portions, kind) VALUES (?, ?, ?, ?, ?)', [rec.name, rec.instructions, rec.price, rec.weekly, rec.kind]);
       await writeItems(q, ins.insertId, rec.items);
@@ -205,6 +223,7 @@ export default function recipeRoutes({ db, config, audit, requirePerm }) {
     const id = v.id(req.params.id);
     const body = req.body || {};
     const rec = parseBody(body);
+    await checkRecipePrice(rec, body.confirm_price === true);
     const t = today();
     const from = body.valid_from ? v.date(body.valid_from, 'data de início') : t;
     if (from < t) throw new HttpError(400, 'A alteração não pode começar num dia que já passou');

@@ -9,7 +9,10 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
 
   function parse(b) {
     const season = v.str(b.season, 'época', { max: 40 });
+    // Só anos que já aconteceram (ou o atual): não há registos de anos seguintes
+    const thisYear = new Date().getFullYear();
     const year = v.integer(b.year, 'ano', { min: 2000, max: 2100 });
+    if (year > thisYear) throw new HttpError(400, `O ano não pode ser depois de ${thisYear}.`);
     const product_name = v.str(b.product_name, 'produto', { max: 100 });
     const bought = v.integer(b.bought, 'comprado', { min: 0, max: 100000 });
     const sold = v.integer(b.sold, 'vendido', { min: 0, max: 100000 });
@@ -121,12 +124,10 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
       'SELECT year, product_name, bought, sold, leftover FROM seasonal_records WHERE season = ? ORDER BY product_name, year',
       [season],
     );
-    const maxYear = rows.reduce((m, x) => Math.max(m, Number(x.year)), 0);
-    // (a lista de produtos vem do histórico e dos produtos da época)
-    // Ano a preparar: a próxima vez que a época acontece (o Ano Novo de dezembro já é o do ano seguinte)
-    const now = new Date();
-    const upcoming = now.getFullYear() + (season === 'Ano Novo' && now.getMonth() === 11 ? 1 : 0);
-    const targetYear = req.query.target_year ? v.integer(req.query.target_year, 'ano alvo', { min: 2000, max: 2100 }) : Math.max((maxYear || 0) + 1, upcoming);
+    // Ano a preparar: o ano atual, em todas as épocas (o Ano Novo tem o ano do dia 31 de dezembro:
+    // "Ano Novo 2026" é a passagem de 2026 para 2027). As sugestões só usam os anos anteriores; um registo
+    // do ano atual fica só nos Registos até ao ano seguinte.
+    const targetYear = req.query.target_year ? v.integer(req.query.target_year, 'ano alvo', { min: 2000, max: 2100 }) : new Date().getFullYear();
 
     const byProduct = new Map();
     // Produtos da época (mesmo sem histórico), com o produto do stock e o fornecedor
@@ -137,6 +138,7 @@ export default function seasonalRoutes({ db, audit, requirePerm }) {
     );
     for (const p of listed) byProduct.set(p.name, []);
     for (const x of rows) {
+      if (Number(x.year) >= targetYear) continue; // ano atual (ou seguinte): só registo, ainda não conta
       if (!byProduct.has(x.product_name)) byProduct.set(x.product_name, []);
       byProduct.get(x.product_name).push({ year: Number(x.year), bought: Number(x.bought), sold: Number(x.sold), leftover: Number(x.leftover) });
     }

@@ -1,0 +1,24 @@
+Testes de integração contra a aplicação real (API + base de dados com os dados de demonstração)
+Comando: cd backend && E2E_URL=http://localhost:8080/api npm run test:e2e
+Data: 2026-12-29 23:26 WET · Node v22.23.5 · MariaDB 10.11.14, backend a correr diretamente (sem Docker), BD acabada de criar
+
+✔ arranque: health, login e dados de demonstração (230.649852ms)
+✔ stock: entrada e saída atualizam a quantidade e ficam no histórico com o utilizador (33.464695ms)
+✔ CASO-LIMITE: quantidades inválidas dão aviso e o stock não muda (37.682803ms)
+✔ integridade: 20 saídas simultâneas nunca deixam o stock negativo (93.472679ms)
+✔ permissões: o gestor de stock não apaga produtos de encomenda, nem vê vendas, estatísticas ou administração (51.495663ms)
+✔ planeamento: guardar o plano de uma semana; o stock só vê (31.876013ms)
+✔ encomendas: só o gerente encomenda e recebe; o stock entra; o supermercado não aceita encomendas (52.146527ms)
+✔ vendas e estatísticas: registar o dia, corrigir sem duplicar e consultar (75.950184ms)
+✔ épocas festivas: sugestão pelos 3 anos anteriores e validação dos registos (19.479803ms)
+✔ segurança: bloqueio após 5 tentativas falhadas e desbloqueio pelo gerente (512.277191ms)
+✔ segurança: palavras-passe estão em hash e a auditoria regista quem fez o quê (9.664781ms)
+✔ segurança: SQL injection na pesquisa não parte nada nem devolve tudo (31.957895ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1275.746853

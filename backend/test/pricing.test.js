@@ -17,15 +17,17 @@ test('preço: 100 € ou mais por unidade é recusado; 99 não', () => {
   assert.match(checkPrice({ unitPrice: 800, qty: 1, unit: 'kg' }).reasons[0], /800,00 € por kg é demasiado alto/);
 });
 
-test('preço: total da linha >= 500 € pede confirmação', () => {
+test('preço: total da linha >= 300 € pede confirmação', () => {
   const c = checkPrice({ unitPrice: 20, qty: 30 });
   assert.equal(c.level, 'confirm');
   assert.match(c.reasons[0], /total é 600,00 €/);
 });
 
-test('preço: compara com o ÚLTIMO preço: +50% confirma, 3x recusa; metade confirma, 1/3 recusa', () => {
+test('preço: compara com o ÚLTIMO preço: +30% confirma, 3x recusa; -30% confirma, 1/3 recusa', () => {
   const history = [8, 2, 2]; // o mais recente primeiro: conta o 8
-  assert.equal(checkPrice({ unitPrice: 11, qty: 1, history }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 10, qty: 1, history }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 6, qty: 1, history }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 5.5, qty: 1, history }).level, 'confirm');
   const hi = checkPrice({ unitPrice: 13, qty: 1, history, unit: 'kg' });
   assert.equal(hi.level, 'confirm');
   assert.match(hi.reasons[0], /parece alto \(o último preço: 8,00 €\)\. Confirme o valor que pagou/);
@@ -37,6 +39,7 @@ test('preço: compara com o ÚLTIMO preço: +50% confirma, 3x recusa; metade con
 
 test('preço: sem histórico usa o custo médio; sem nada só os limites fixos', () => {
   assert.equal(checkPrice({ unitPrice: 9, qty: 1, history: [], unitCost: 8 }).level, 'ok');
+  assert.equal(checkPrice({ unitPrice: 20, qty: 20 }).level, 'confirm', 'total 400 €');
   assert.equal(checkPrice({ unitPrice: 13, qty: 1, history: [], unitCost: 8 }).level, 'confirm');
   assert.match(checkPrice({ unitPrice: 13, qty: 1, history: [], unitCost: 8 }).reasons[0], /custo médio/);
   assert.equal(checkPrice({ unitPrice: 30, qty: 1, history: [], unitCost: 8 }).level, 'refuse');

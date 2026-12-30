@@ -1,3 +1,4 @@
+import { askConfirm } from './ui.jsx';
 // Cliente da API. O token fica em sessionStorage (desaparece ao fechar o separador).
 
 const KEY = 'cafegest_token';
@@ -69,8 +70,22 @@ export async function api(method, path, body) {
   return data;
 }
 
+// Preço/custo fora do normal num formulário (produto, artigo, prato, entrega diária): o servidor pede
+// confirmação (409 PRICE_CONFIRM) e nada é gravado. Pergunta numa janela da app e, se estiver certo,
+// volta a enviar com confirm_price. A receção de encomendas trata isto na própria janela (/status).
+async function withPriceConfirm(method, path, body) {
+  try {
+    return await api(method, path, body);
+  } catch (e) {
+    if (e.details?.code !== 'PRICE_CONFIRM' || path.endsWith('/status') || !body || typeof body !== 'object') throw e;
+    const ok = await askConfirm((e.details.reasons || [e.message]).join(' '), { yes: 'Está certo', no: 'Corrigir', title: 'Confirmar preço' });
+    if (!ok) throw new ApiError(400, 'Corrija o valor e volte a guardar.', 'PRICE_FIX');
+    return api(method, path, { ...body, confirm_price: true });
+  }
+}
+
 export const get = (p) => api('GET', p);
-export const post = (p, b) => api('POST', p, b ?? {});
-export const put = (p, b) => api('PUT', p, b);
+export const post = (p, b) => withPriceConfirm('POST', p, b ?? {});
+export const put = (p, b) => withPriceConfirm('PUT', p, b);
 export const patch = (p, b) => api('PATCH', p, b);
 export const del = (p) => api('DELETE', p);

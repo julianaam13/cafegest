@@ -64,9 +64,9 @@ test('lote misto: aplicada, repetida e com erro (produto inexistente) no mesmo p
 
 test('preço pago atualiza o custo médio; produto por nível volta a "há"', async () => {
   reset();
-  await buy([{ op_id: 'op-ffffffff-6', product_id: 1, qty: 5, unit_price: 3 }]);
+  await buy([{ op_id: 'op-ffffffff-6', product_id: 1, qty: 5, unit_price: 2.4 }]);
   const upd = app.db.calls.filter((c) => c.sql.startsWith('UPDATE products SET unit_cost')).pop();
-  assert.equal(upd.params[0], 2.5, 'média ponderada: (5x2 + 5x3) / 10');
+  assert.equal(upd.params[0], 2.2, 'média ponderada: (5x2 + 5x2,4) / 10');
   await buy([{ op_id: 'op-gggggggg-7', product_id: 2, qty: 1 }]);
   assert.ok(app.db.calls.some((c) => c.sql.includes("SET stock_level = 'ok'")));
 });

@@ -1,0 +1,131 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[portuguese]{babel}
+\input{preambulo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,fit,backgrounds,positioning,calc}
+\hypersetup{pdftitle={TAC M2 - Nota técnica - CafeGest}, pdflang={pt-PT}}
+
+\begin{document}
+\cabecalho{TAC -- M2 -- Nota técnica}{CafeGest: stock e compras de um café, com acesso seguro pelo telemóvel}
+  {Juliana Moreira -- a047188 -- 2026/2027}
+
+\section{Problema e público-alvo}
+Um café familiar tem dois papéis: o \textbf{gerente}, que planeia a
+semana e encomenda aos fornecedores, e o \textbf{gestor de stock}, que faz as compras no supermercado. Hoje tudo é
+feito em papel e ao telefone: perde-se tempo a calcular \emph{quanto} comprar para os pratos planeados, esquecem-se
+produtos que acabam a meio da semana e as compras (e os preços) não ficam registadas. Do lado de redes e segurança, o problema é dar acesso pelo telemóvel, dentro e fora do
+café, \textbf{sem expor} o computador do café à Internet.
+
+\section{Proposta de valor e funcionalidades}
+O CafeGest liga o plano semanal ao stock, às compras e às encomendas. Melhoria esperada: (1) deixar de transcrever
+listas à mão; (2) compras, preços e vendas registados, mesmo quando a compra é feita sem rede, sem perdas nem
+duplicados; (3) nenhum serviço acessível fora da rede privada do Tailscale. Os pontos 2 e 3 foram
+\textbf{observados} em testes (secção~5). A tabela resume o que o protótipo faz (lista completa no \texttt{README.md}); o gestor de
+stock só tem Início, Stock, plano (só ver), lista de compras e checklist.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}Y@{}}
+\toprule
+Página & O que permite \\
+\midrule
+Início & o que precisa de atenção hoje: plano, stock baixo, encomendas, doses \\
+Stock & entradas, saídas e perdas com histórico; custo médio; produtos por nível \\
+Planeamento, receitas & plano da semana; receitas por dose com custo e margem; versões; copiar a semana \\
+Compras, encomendas & lista de compras (plano $-$ stock $-$ encomendado); sugestões de encomenda; receção com preço verificado \\
+Checklist (telemóvel) & marcar compras e preços, mesmo sem rede, sem duplicados; uso sem login revogável \\
+Vendas, estatísticas & vendas que saem do stock; mais e menos vendidos, esgotados, sobras, lucro por prato \\
+Épocas festivas & quantidade sugerida pelos 3 anos anteriores, com a explicação; criar as encomendas \\
+Assistente, administração & guia passo a passo sem IA; contas, telemóveis e registo de atividade \\
+\bottomrule
+\end{tabularx}}
+
+\section{Soluções existentes}
+\textbf{MarketMan} \cite{marketman}: inventário para restauração, com custo das receitas, encomendas a fornecedores e app
+móvel, de 249 a 449 USD por mês. \textbf{Cegid Vendus} \cite{vendus-compras}: POS online de faturação com stocks,
+compras e fornecedores; ao receber uma encomenda atualiza o stock e o custo médio. \textbf{Papel e telefone}
+(processo atual): sem custo, mas sem cálculo nem histórico. \textbf{Diferença do CafeGest} para um café familiar: não
+tem mensalidade e corre no próprio café, sem depender da cloud; calcula as compras a partir do plano semanal de pratos e
+do stock; e tem uma checklist que funciona sem rede, com acesso pelo telemóvel sem abrir portas na Internet.
+
+\section{Arquitetura e decisão técnica}
+A figura~\ref{fig:arq} mostra os componentes. Tudo corre em Docker Compose num PC do café: o nginx serve a PWA e
+encaminha \texttt{/api} para o backend (Node/Express), o único que fala com o MySQL, numa rede interna. Os telemóveis
+entram pelo \emph{Tailscale serve}, que publica a app em HTTPS só para os dispositivos da rede privada, com certificado
+válido \cite{tailscale-serve,tailscale-https}.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\linewidth}{!}{\input{figuras/arquitetura}}
+  \caption{Percurso de uma compra: (1) fica na fila do telemóvel com um \texttt{op\_id}; (2) segue em HTTPS pelo
+  Tailscale; (3) o backend verifica acesso e preço e regista tudo numa transação, sem duplicados; (4) a lista recalcula-se.}
+  \label{fig:arq}
+\end{figure}
+
+\textbf{Decisão central: como dar acesso aos telemóveis fora do PC.}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}lYYY@{}}
+\toprule
+Critério & Tailscale serve (escolhida) & Abrir porta no router + HTTPS próprio & Tailscale Funnel / túnel público \\
+\midrule
+Exposição & nenhuma porta na Internet; só dispositivos autorizados & porta pública a qualquer pessoa & página pública na Internet \\
+Certificado TLS & automático e válido (\texttt{*.ts.net}) & obter, instalar e renovar & automático \\
+Esforço no café & instalar a app em cada telemóvel & router, DNS dinâmico, certificados & baixo \\
+Revogar acesso & remover o dispositivo da rede & mudar palavras-passe & mudar palavras-passe \\
+\bottomrule
+\end{tabularx}}
+
+\smallskip
+Escolhi o Tailscale serve por ser o único que não expõe a aplicação e dá HTTPS válido sem gerir certificados
+(necessário para a PWA abrir sem rede); o custo é instalar a app em cada telemóvel. Verifiquei com o nmap \cite{nmap}: a 8080 só abre no próprio PC, tudo
+fechado no IP do Wi-Fi e só a 443 no IP do Tailscale (\texttt{evidencias/nmap-*.txt}). Segunda decisão: a checklist
+sem login usa uma \textbf{sessão de telemóvel} de privilégio mínimo, guardada só como hash e revogável pelo gerente
+(\texttt{backend/src/routes/deviceSessions.js}). Também: palavras-passe com hash, bloqueio após 5 tentativas e permissões verificadas no servidor.
+
+\textbf{Se uma dependência falhar:} sem Internet ou Tailscale, o PC continua a funcionar e o telemóvel guarda as
+compras para depois; sem MySQL, a API responde 503 e recupera sozinha; perdas de dados repõem-se das cópias diárias.
+
+\section{Testes e evidências}
+Com dados fictícios: 123 testes no backend, 16 no frontend e 12 de integração com a aplicação real (resultados em
+\texttt{evidencias/}; todos os casos em \texttt{docs/plano-de-testes.md}).
+
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}YY>{\raggedright\arraybackslash\footnotesize}p{3.3cm}@{}}
+\toprule
+Caso & Esperado & Observado & Evidência \\
+\midrule
+Normal & Compra marcada no telemóvel (via Tailscale) entra no stock com o preço & Entrada, custo médio e auditoria; reenviar não soma duas vezes & \texttt{purchases.test.js}; vídeo (\texttt{video\_demo/}) \\
+Falha: sem rede ou sem BD & Fica no telemóvel e sincroniza depois, sem duplicados; a API não rebenta & Fica ``por sincronizar'' e entra uma vez; sem BD dá 503 e recupera & \texttt{offlineQueue.test.js}, \texttt{evidencias/}\allowbreak\texttt{falha-bd-}\allowbreak\texttt{e-restauro.txt} \\
+Limite / recuperação & Acesso do telemóvel terminado enquanto estava sem rede: essas compras não entram & Recusadas mesmo reenviadas com outra sessão; stock e preço iguais; aviso & \texttt{purchases.test.js}, \texttt{offlineQueue.test.js} \\
+Rede (nmap) & Só 8080 em localhost e 443 pelo Tailscale & Igual ao esperado & \texttt{evidencias/nmap-*} \\
+Web (ZAP \cite{zap-baseline}) & Sem falhas graves na aplicação web & Antes: 6 avisos médios e baixos; depois de corrigir o nginx: nenhum & \texttt{evidencias/zap-*} \\
+\bottomrule
+\end{tabularx}}
+
+\smallskip
+O ZAP (procura falhas de segurança em aplicações web) mostrou que faltavam regras de segurança no nginx, que eu
+achava completas; corrigi o \texttt{frontend/nginx.conf} e voltei a correr o ZAP, já
+sem avisos. \textbf{Limitações:} o ZAP só observou as respostas, sem atacar nem iniciar sessão (os ataques à API estão
+nos testes automáticos); nos telemóveis reais o teste foi manual. \textbf{Por fazer:} 2FA, análise ativa autenticada e teste com a equipa do café.
+
+\section{Contributo próprio e uso de IA}
+\textbf{Reutilizado:} React, Express, MySQL, nginx, Docker, Tailscale, nmap, ZAP e bibliotecas (ver README).
+\textbf{Desenvolvido:} o modelo de dados (\texttt{db/schema.sql}), as regras de negócio
+(\texttt{backend/src/lib/}), a API com perfis e auditoria (\texttt{backend/src/routes/}), as páginas
+(\texttt{frontend/src/pages/}), a fila sem rede (\texttt{frontend/src/lib/offlineQueue.js}), a rede e os cabeçalhos
+(\texttt{docker-compose.yml}, \texttt{frontend/nginx.conf}) e os testes (\texttt{backend/test*/}, \texttt{frontend/test/}). \textbf{Reprodução:}
+\texttt{README.md} (instalação, dados de demonstração e testes) e vídeo em \texttt{video\_demo/}
+
+\textbf{Uso de IA:} usei o Claude (Anthropic) como assistente de programação. A ideia, os requisitos (os dois perfis, a checklist sem rede, o
+acesso sem abrir portas) e as decisões foram meus; o Claude ajudou a escrever código, testes e documentação a partir das
+minhas descrições.
+\emph{Corrigida:} as primeiras sugestões de encomenda não contavam com o que se gasta até ao dia da entrega e pediam
+bebida a mais (10 packs em vez de 7); vi-o nos números do Início, defini a regra certa e ficou um teste
+(\texttt{logic.test.js}). \emph{Descartada:} um assistente com IA para criar receitas, porque as quantidades não eram
+fiáveis, tinha custo e enviava dados para fora; ficou um assistente passo a passo. \emph{Aceite:} os cabeçalhos do nginx, confirmados com o ZAP.
+
+{\footnotesize\raggedright
+\setlength{\itemsep}{0pt}
+\bibliographystyle{plain}
+\bibliography{referencias}}
+\end{document}

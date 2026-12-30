@@ -37,7 +37,7 @@ Diagrama completo: [diagrama-rede.png](diagrama-rede.png) (também no fim deste 
 | Enumeração de utilizadores | Mesma mensagem e tempo de resposta parecido para "utilizador inexistente" e "palavra-passe errada". |
 | Segredos | `JWT_SECRET` e palavras-passe vêm do `.env` (fora do código). O arranque avisa nos logs se o segredo for fraco/de demonstração. |
 
-## 3. Controlo de acesso (RBAC, menor privilégio)
+## 3. Controlo de acesso
 
 A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder botões na interface é só conveniência.
 
@@ -57,8 +57,7 @@ A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder bot
 
 Os alertas (`/alerts`) do gestor de stock só incluem produtos de compra e nenhuma encomenda. Encomendas a um fornecedor do tipo *compra* (supermercado) são recusadas (400): essas compras vão para a lista de compras.
 
-Reflete o funcionamento do café: o gerente decide e encomenda aos fornecedores; o gestor de stock (que também
-cozinha) faz as compras no supermercado, regista o stock e vê o plano. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
+Reflete o funcionamento do café: o gerente decide e encomenda aos fornecedores; o gestor de stock faz as compras no supermercado, regista o stock e vê o plano. Tentativas negadas ficam registadas na auditoria (`acesso_negado`).
 
 ## 4. Integridade e validação de dados
 
@@ -86,27 +85,15 @@ ou numa rede partilhada, a alternativa correta é **TLS na ligação à BD** e `
   **não rebenta** e **recupera sozinho** quando o MySQL volta (o pool reconecta). A interface mostra o aviso.
   Se a BD estiver em baixo ao arrancar, o backend espera até 60 s antes de seguir em modo degradado.
 - **Cópias:** automáticas (diárias, últimas 14) e manuais; restauro por script. Ver o teste em
-  `evidencias/execucao-inicial/falha-bd-e-restauro.txt`.
+  `evidencias/falha-bd-e-restauro.txt`.
 - **Plano de recuperação:** (1) `docker compose ps` / logs; (2) se a BD não arranca, `./scripts/restore.sh <cópia>`;
-  (3) validar em `/api/health`. As cópias estão em `./backups` — **devem ser copiadas também para fora do servidor**
+  (3) validar em `/api/health`. As cópias estão em `./backups` - **devem ser copiadas também para fora do servidor**
   (disco externo/nuvem), senão um avaria do disco perde tudo.
 - **Sem internet no café:** com o servidor **na rede local do café**, a aplicação continua a funcionar em todos os
   dispositivos ligados ao Wi-Fi mesmo sem internet. Não há modo offline *no telemóvel*: sem ligação ao servidor, a
   interface mostra "Sem ligação ao servidor".
 
-## 6. Onde alojar (cloud vs. servidor local)
-
-| | Servidor local no café (ex.: mini-PC) | Cloud (VPS) |
-|---|---|---|
-| Internet cai | Continua a funcionar na rede local | Deixa de funcionar |
-| Exposição | Só rede local (menor superfície de ataque) | Exposto à internet (precisa de HTTPS, firewall, atualizações) |
-| Custo/manutenção | Hardware + cópias manuais fora do local | Mensalidade; o fornecedor trata do hardware |
-| Acesso de casa | Precisa de VPN | Direto |
-
-Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a recomendação é **servidor local + VPN
-(ex.: WireGuard/Tailscale) só se o gerente precisar de aceder de fora**, em vez de abrir portas à internet.
-
-## 7. HTTPS
+## 6. HTTPS
 
 - **No PC do café**: HTTP só em `127.0.0.1:8080`. Nada fica exposto à rede e o navegador trata `localhost` como
   contexto seguro (sem aviso de certificado; a PWA funciona).
@@ -116,13 +103,6 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 - **Não há modo de acesso pela rede local** (IP do PC no Wi-Fi do café): a porta não está publicada na rede, por isso a
   palavra-passe e o token de sessão nunca passam em texto simples pelo Wi-Fi. Um modo HTTPS com CA local existiu numa
   versão anterior e foi retirado por já não ser preciso.
-
-## 8. RGPD (dados pessoais)
-
-- Dados pessoais tratados: nome e utilizador dos funcionários, data do último acesso e **IP nos eventos de início de sessão** (o IP deixou de ser guardado nas restantes ações nem aparece no ecrã).
-- **Minimização:** não se guarda morada, telefone, NIF, etc. dos funcionários. Os fornecedores são empresas.
-- **Acesso:** só o gerente vê utilizadores e auditoria. Desativar uma conta tira o acesso sem apagar o histórico.
-- Falta (para uso real): política de retenção do `audit_log` e informar os funcionários do registo de atividade.
 
 ## Assistente (sem IA)
 
@@ -135,7 +115,7 @@ Para este caso (uso interno, sem monetização, dados sensíveis do negócio) a 
 
 ![Diagrama de rede](diagrama-rede.png)
 
-(Versão vetorial: [diagrama-rede.svg](diagrama-rede.svg).) Resumo: o PC do café usa `http://localhost:8080`; os telemóveis
+Resumo: o PC do café usa `http://localhost:8080`; os telemóveis
 entram pelo **Tailscale** (rede privada cifrada, HTTPS válido em `*.ts.net`), que entrega os pedidos ao nginx em localhost;
 o nginx fala com o backend na `frontend_net`; o backend fala com a base de dados na `backend_net`, que é **interna**
 (sem Internet nem acesso ao anfitrião) e onde a BD não publica nenhuma porta. A Internet só é usada em saída, e só
@@ -156,7 +136,7 @@ para o Tailscale (coordenação e ligação cifrada com os telemóveis) e para u
 **Limitação assumida:** só a checklist de compras funciona sem rede (com sincronização sem duplicados). As outras páginas
 precisam de ligação, porque sincronizar alterações feitas por duas pessoas ao mesmo stock obrigaria a resolver conflitos.
 
-## Acesso remoto: porquê Tailscale (e não Telegram nem abrir portas)
+## Acesso remoto: porquê Tailscale
 
 Ameaças consideradas: tentativas de adivinhar palavras-passe por estranhos, interceção do tráfego, falhas na própria
 aplicação ao alcance de qualquer pessoa, perda de um telemóvel autorizado, e dados do café em serviços de terceiros.
@@ -201,17 +181,14 @@ voltar a entrar para ver a lista. Solução, com **menor privilégio**:
 
 Um erro de escrita no preço (ex.: 800 € em vez de 8,00 €) estragaria o custo médio e o lucro por prato. O servidor
 compara cada preço com o **último preço pago** do produto (`backend/src/lib/pricing.js`): ≥ 100 €/unidade ou 3x / ⅓ do
-último é **recusado**; > +50%, ≤ metade ou total ≥ 500 € **pede confirmação**. Recusado ou por confirmar, **nada é gravado**
+último é **recusado**; > +30%, ≤ -30% ou total ≥ 300 € **pede confirmação**. Recusado ou por confirmar, **nada é gravado**
 (nem stock nem custo); a compra volta ao telemóvel para corrigir. Confirmado, entra sempre no custo médio. A checklist faz
-a mesma verificação localmente (sem rede) e o servidor volta a verificar ao sincronizar.
+a mesma verificação localmente (sem rede) e o servidor volta a verificar ao sincronizar. Nos formulários do gerente,
+o custo e o preço de venda também são verificados (custo 3x o preço de venda ou valores ≥ 100 € recusados; abaixo do
+custo pede confirmação).
 
 ## Sincronização offline sem duplicados
 
 As compras confirmadas na checklist levam um `op_id` gerado no telemóvel. O servidor regista-o numa tabela (`purchase_ops`, chave
 primária) **na mesma transação** que atualiza o stock: se o pedido for repetido depois de uma falha de ligação, a compra aparece como
 `duplicate` e não soma outra vez. Se a base de dados estiver em baixo, a API responde 503 e o telemóvel mantém a fila (testado).
-
-## Palavras-passe de demonstração
-
-`gerente123` e `stock123` são **só para a demonstração**. Quando estão em uso, o servidor regista um aviso no arranque.
-Numa instalação real, definir `GERENTE_PASSWORD` e `STOCK_PASSWORD` no `.env`, `SEED_DEMO=false` e um `JWT_SECRET` aleatório.

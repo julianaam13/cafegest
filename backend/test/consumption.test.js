@@ -75,7 +75,7 @@ test('entregas diárias: o gerente confirma (entra o combinado, com o preço); "
 
 test('entregas diárias: combinar, mudar e parar (só o gerente; não no supermercado)', async () => {
   const app = await startApp({ handler: (sql, params) => {
-    if (/SELECT p.name, p.track_mode, s.kind FROM products p/.test(sql)) return [{ name: params[0] === 9 ? 'Arroz' : 'Pastel de nata', track_mode: 'quantidade', kind: params[0] === 9 ? 'compra' : 'encomenda' }];
+    if (/SELECT p.name, .*p.track_mode, s.kind FROM products p/.test(sql)) return [{ name: params[0] === 9 ? 'Arroz' : 'Pastel de nata', unit: 'un', unit_cost: 0.4, daily_price: 0.42, track_mode: 'quantidade', kind: params[0] === 9 ? 'compra' : 'encomenda' }];
     if (/^\s*(INSERT|UPDATE)/i.test(sql)) return { insertId: 1, affectedRows: 1 };
     return [];
   } });

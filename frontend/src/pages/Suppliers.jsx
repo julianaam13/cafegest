@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Alert, Badge, Field, InfoTip, Loading, Modal, PageHead, Toolbar, useLoad, Notice } from '../ui.jsx';
+import { Alert, Badge, Field, InfoTip, Loading, Modal, PageHead, Toolbar, useLoad, Notice, askConfirm } from '../ui.jsx';
 import { fmtQty } from '../lib/units.js';
 import { norm } from '../lib/recipeTools.jsx';
 
@@ -20,7 +20,7 @@ export default function Suppliers() {
   const [open, setOpen] = useState(null); // fornecedor com a lista de produtos aberta
 
   async function remove(s) {
-    if (!window.confirm(`Apagar o fornecedor "${s.name}"? Os produtos associados ficam sem fornecedor.`)) return;
+    if (!await askConfirm(`Apagar o fornecedor "${s.name}"? Os produtos associados ficam sem fornecedor.`, { yes: 'Apagar', danger: true, title: 'Apagar fornecedor' })) return;
     try { await del(`/suppliers/${s.id}`); setMsg('Fornecedor apagado.'); list.reload(); } catch (e) { setMsg(e.message); }
   }
 
@@ -203,7 +203,9 @@ function SupplierForm({ supplier, onClose, onSaved }) {
           </select>
         </Field>
         {f.kind === 'encomenda' && (
-          <Field label="Entrega" hint="Todos os dias: a entrega combinada aparece em A chegar todos os dias.">
+          <Field label="Entrega" hint={f.delivery_mode === 'semanal'
+            ? 'As sugestões de encomenda contam sempre com a entrega à segunda. Os dias e horas acima ficam como informação (para saber quando o fornecedor passa).'
+            : 'Todos os dias: a entrega combinada aparece em A chegar todos os dias.'}>
             <select value={f.delivery_mode} onChange={set('delivery_mode')}>
               <option value="semanal">Uma vez por semana (encomenda à sexta, chega à segunda)</option>
               <option value="diario">Todos os dias (pão, bolos…)</option>

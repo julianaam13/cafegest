@@ -161,7 +161,7 @@ export function AuthProvider({ children }) {
         const saved = readSession();
         if (failureKind(e) && saved) setSession(saved);
         else if (getDevice()) return openChecklist({ force: true });
-        else { setToken(null); writeSession(null); }
+        else { setToken(null); writeSession(null); setNotice('A sessão expirou. Inicie sessão novamente.'); }
         return null;
       })
       .finally(() => setLoading(false));

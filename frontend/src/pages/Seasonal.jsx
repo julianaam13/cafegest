@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { del, get, post, put } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Link } from 'react-router-dom';
-import { Alert, DEFAULT_SEASONS, Field, InfoTip, Loading, Modal, PageHead, RowMenu, SelectOther, Toolbar, fmtDate, useLoad, Notice } from '../ui.jsx';
+import { Alert, DEFAULT_SEASONS, Field, InfoTip, Loading, Modal, PageHead, RowMenu, SelectOther, Toolbar, fmtDate, useLoad, Notice, askConfirm } from '../ui.jsx';
 
 // Épocas festivas: registo (comprado / vendido / sobras) e comparação entre anos.
 // O gerente vê também a quantidade sugerida para o próximo ano.
@@ -25,7 +25,7 @@ export default function Seasonal() {
   const say = (k, t) => { setKind(k); setMsg(t); };
 
   async function remove(r) {
-    if (!window.confirm(`Apagar ${r.product_name} (${r.year})?`)) return;
+    if (!await askConfirm(`Apagar o registo de ${r.product_name} (${r.year})?`, { yes: 'Apagar', danger: true, title: 'Apagar registo' })) return;
     try { await del(`/seasonal/${r.id}`); say('success', 'Registo apagado.'); refresh(); } catch (e) { say('error', e.message); }
   }
 
@@ -216,7 +216,7 @@ function SeasonalForm({ record, seasons, onClose, onSaved }) {
         <Alert>{error}</Alert>
         <div className="row2">
           <Field label="Época"><SelectOther value={f.season} onChange={(v) => setF((x) => ({ ...x, season: v }))} options={[...DEFAULT_SEASONS, ...seasons]} otherLabel="Outra…" placeholder="Nova época" required /></Field>
-          <Field label="Ano"><input type="number" value={f.year} onChange={set('year')} required /></Field>
+          <Field label="Ano"><input type="number" min="2000" max={new Date().getFullYear()} value={f.year} onChange={set('year')} required /></Field>
         </div>
         <Field label="Produto"><SelectOther value={f.product_name} onChange={(v) => setF((x) => ({ ...x, product_name: v }))} options={known.data || []} placeholder="Novo produto (ex.: Bolo-rei)" required /></Field>
         <div className="row3">

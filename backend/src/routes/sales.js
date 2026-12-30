@@ -80,19 +80,25 @@ export default function salesRoutes({ db, config, audit, requirePerm }) {
         const old = await q('SELECT qty_sold, qty_leftover FROM sales WHERE product_id = ? AND sale_date = ? FOR UPDATE', [x.product_id, date]);
         const dSold = x.qty_sold - Number(old[0]?.qty_sold || 0);
         const dLeft = x.qty_leftover - Number(old[0]?.qty_leftover || 0);
-        const move = async (productId, type, qty, note) => {
+        const num = (n) => String(Math.round(Number(n) * 1000) / 1000).replace('.', ',');
+        const move = async (productId, type, qty, note, comp = null) => {
           if (qty === 0) return;
           try {
             await applyStockMovement(q, { productId, type: qty > 0 ? type : 'entrada', qty: Math.abs(qty), note, user: req.user });
           } catch (err) {
+            if (err.status === 400 && comp) {
+              // artigo feito no café: diz qual é o ingrediente que falta, com a unidade
+              const cur = await q('SELECT qty FROM products WHERE id = ?', [productId]);
+              throw new HttpError(400, `${p.name}: falta ${comp.name} (há ${num(cur[0]?.qty ?? 0)} ${comp.unit}, são precisos ${num(qty)} ${comp.unit}). Registe primeiro o que entrou.`);
+            }
             if (err.status === 400) throw new HttpError(400, `${p.name}: ${err.message.replace('Stock insuficiente', 'não há stock suficiente')}. Registe primeiro o que entrou.`);
             throw err;
           }
         };
         if (p.track_mode === 'sem_stock') {
-          const comps = await q('SELECT component_id, qty FROM product_components WHERE product_id = ?', [x.product_id]);
+          const comps = await q('SELECT c.component_id, c.qty, cp.name, cp.unit FROM product_components c JOIN products cp ON cp.id = c.component_id WHERE c.product_id = ?', [x.product_id]);
           for (const c of comps) {
-            await move(c.component_id, 'saida', Math.round(Number(c.qty) * dSold * 1000) / 1000, `${dSold > 0 ? 'Venda' : 'Correção de venda'}: ${p.name} (${label})`);
+            await move(c.component_id, 'saida', Math.round(Number(c.qty) * dSold * 1000) / 1000, `${dSold > 0 ? 'Venda' : 'Correção de venda'}: ${p.name} (${label})`, c);
           }
         } else {
           await move(x.product_id, 'saida', dSold, `${dSold > 0 ? 'Vendas' : 'Correção de vendas'} de ${label}`);

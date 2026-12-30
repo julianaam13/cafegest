@@ -134,7 +134,15 @@ test('estatísticas: desperdício, esgotados e ordenação', () => {
     { product_id: 3, name: 'Novo', sold: 5, leftover: 0, days: 2, sellout_days: 2 },
   ]);
   assert.equal(s.top[0].name, 'Pastel');
-  assert.equal(s.bottom[0].name, 'Novo');
+  assert.ok(!s.bottom.some((p) => p.name === 'Novo'), 'artigo com só 2 dias de vendas não entra nos menos vendidos');
+  assert.equal(s.bottom[0].name, 'Queque');
+  // período curto (7 dias): basta ter vendas em metade dos dias
+  const w = summarizeProductStats([
+    { product_id: 1, name: 'Pastel', sold: 300, leftover: 0, days: 7, sellout_days: 0 },
+    { product_id: 2, name: 'Bola', sold: 20, leftover: 0, days: 4, sellout_days: 0 },
+    { product_id: 3, name: 'Tosta nova', sold: 6, leftover: 0, days: 1, sellout_days: 0 },
+  ]);
+  assert.deepEqual(w.bottom.map((p) => p.name), ['Bola', 'Pastel']);
   assert.deepEqual(s.frequent_sellouts.map((p) => p.name), ['Pastel', 'Queque']); // 'Novo' tem poucos dias
   assert.deepEqual(s.excess.map((p) => p.name), ['Bola'], 'sobra em mais de metade dos dias (o Queque só em 3 de 10)');
   assert.equal(s.excess[0].avg_leftover_per_day, 5);

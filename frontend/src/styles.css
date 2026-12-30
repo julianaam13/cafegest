@@ -1,28 +1,23 @@
 :root {
-  --bg: #f6f3ee;
-  --card: #ffffff;
-  --text: #2b2420;
-  --muted: #7a6f66;
-  --line: #e4ddd3;
-  --brand: #7b4a2b;
-  --brand-dark: #5e3820;
+  /* A app só tem o tema escuro */
+  color-scheme: dark;
+  --bg: #1d1916;
+  --card: #2a2420;
+  --text: #f1ebe4;
+  --muted: #b0a498;
+  --line: #433a33;
+  --brand: #c98b5b;
+  --brand-dark: #d9a073;
   --header: var(--brand);
   --header-text: #ffffff;
   --on-brand: #ffffff;
   --on-badge: #ffffff;
-  --blue: #2f6db5;
-  --green: #2e8b57;
-  --orange: #d9822b;
-  --red: #c0392b;
+  --blue: #6aa5ea;
+  --green: #5cc58a;
+  --orange: #f0a259;
+  --red: #ef7a6c;
   --gray: #8d8d8d;
   --radius: 10px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1d1916; --card: #2a2420; --text: #f1ebe4; --muted: #b0a498; --line: #433a33;
-    --brand: #c98b5b; --brand-dark: #d9a073;
-    --blue: #6aa5ea; --green: #5cc58a; --orange: #f0a259; --red: #ef7a6c;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -629,3 +624,12 @@ input.qty.warn { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange
 .grid2.same > .card { display: flex; flex-direction: column; }
 .grid2.same > .card > .see-all { margin-top: auto; align-self: flex-start; padding-top: .4rem; }
 .stat-row.badge-row .badge { display: inline-block; width: 10.5rem; text-align: center; box-sizing: border-box; }
+
+/* Erros como notificação no canto (sempre à vista) e janela de confirmação da app */
+.toast.error { border-color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--card)); }
+.modal.confirm { max-width: 420px; }
+.confirm-text { margin: .2rem 0 0; line-height: 1.45; }
+.btn.danger.solid { background: var(--red); color: #fff; }
+/* Plano em edição: o nome do prato ocupa a linha toda (não fica cortado); doses e ✕ por baixo */
+.card.day .entry select { flex: 1 1 100%; }
+.card.day .entry .entry-doses { display: inline-flex; align-items: center; gap: .35rem; flex: 1; }

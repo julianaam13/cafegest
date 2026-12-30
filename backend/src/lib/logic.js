@@ -231,10 +231,14 @@ export function summarizeProductStats(rows) {
   });
 
   const bySold = [...products].sort((a, b) => b.sold - a.sold);
+  const maxDays = products.reduce((m, p) => Math.max(m, p.days), 0);
+  const minDaysBottom = Math.min(7, Math.ceil(maxDays / 2));
   return {
     products: bySold,
     top: bySold.slice(0, 5),
-    bottom: [...bySold].reverse().slice(0, 5),
+    // menos vendidos: sem os artigos novos. Conta quem tem vendas em pelo menos metade dos dias do período
+    // (no máximo 7 dias): nos "7 dias" chegam 4, nos 30 dias ou mais são precisos 7.
+    bottom: [...bySold].reverse().filter((p) => p.days >= minDaysBottom).slice(0, 5),
     // esgotam com frequência: esgotou em >= 30% dos dias (mín. 5 dias de registo)
     frequent_sellouts: products.filter((p) => p.daily && p.days >= 5 && p.sellout_rate >= 30).sort((a, b) => b.sellout_rate - a.sellout_rate),
     // sobram muitas vezes: dispensou-se alguma coisa em mais de metade dos dias (mín. 5 dias de registo)
