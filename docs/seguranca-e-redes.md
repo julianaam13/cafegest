@@ -22,7 +22,7 @@ Diagrama completo: [diagrama-rede.png](diagrama-rede.png) (também no fim deste 
 - Só o **nginx** publica uma porta. O backend só é alcançável através dele; a **base de dados não tem nenhuma porta
   publicada** e vive numa rede Docker `internal`, sem acesso à internet.
 - O nginx serve o frontend e encaminha `/api` (proxy). Acrescenta cabeçalhos de segurança (CSP, `X-Frame-Options`,
-  `nosniff`, `Referrer-Policy`) e limita o tamanho dos pedidos.
+  `nosniff`, `Referrer-Policy`, `Permissions-Policy` e `Cross-Origin-*`) e limita o tamanho dos pedidos.
 - O backend corre com um utilizador sem privilégios (não é root) e liga-se à BD com um utilizador próprio da
   aplicação (`cafegest`, só com acesso à sua base), não com o `root` (que só o serviço de cópias usa).
 
@@ -53,7 +53,7 @@ A decisão é tomada **no backend** (`backend/src/permissions.js`); esconder bot
 | Encomendas (ver, criar, marcar "encomendado"/"recebido") | ✘ | ✔ |
 | Fornecedores (criar/editar; o stock só lê os nomes para escolher o fornecedor de um produto de compra) | ✘ | ✔ |
 | Vendas, **estatísticas**, épocas festivas | ✘ | ✔ |
-| Gerir utilizadores, chaves, telemóveis; ver auditoria | ✘ | ✔ |
+| Gerir utilizadores e telemóveis; ver auditoria | ✘ | ✔ |
 
 Os alertas (`/alerts`) do gestor de stock só incluem produtos de compra e nenhuma encomenda. Encomendas a um fornecedor do tipo *compra* (supermercado) são recusadas (400): essas compras vão para a lista de compras.
 
@@ -89,9 +89,9 @@ ou numa rede partilhada, a alternativa correta é **TLS na ligação à BD** e `
 - **Plano de recuperação:** (1) `docker compose ps` / logs; (2) se a BD não arranca, `./scripts/restore.sh <cópia>`;
   (3) validar em `/api/health`. As cópias estão em `./backups` - **devem ser copiadas também para fora do servidor**
   (disco externo/nuvem), senão um avaria do disco perde tudo.
-- **Sem internet no café:** com o servidor **na rede local do café**, a aplicação continua a funcionar em todos os
-  dispositivos ligados ao Wi-Fi mesmo sem internet. Não há modo offline *no telemóvel*: sem ligação ao servidor, a
-  interface mostra "Sem ligação ao servidor".
+- **Sem internet no café:** o PC do café continua a funcionar (usa `localhost`). Os telemóveis chegam pelo Tailscale e
+  ficam sem ligação ao servidor; só a **checklist de compras** funciona sem rede (lista guardada e fila de compras que
+  sincroniza depois, sem duplicados; ver §5.1). As outras páginas mostram "Sem ligação ao servidor".
 
 ## 6. HTTPS
 

@@ -38,6 +38,23 @@ em `localhost` e os telemóveis entram pelo **Tailscale** (rede privada, HTTPS v
 A nota técnica está em [relatorio/main.pdf](relatorio/main.pdf): problema e público-alvo, proposta de valor, soluções
 existentes, arquitetura e decisão técnica, testes e evidências, contributo próprio e uso de IA.
 
+### Compilar o relatório
+
+A pasta [relatorio](relatorio/) tem tudo o que é preciso: `main.tex`, `preambulo.tex`, `referencias.bib` e
+`figuras/arquitetura.tex` (o diagrama é desenhado em LaTeX, sem imagens).
+
+- **Overleaf:** criar um projeto novo com *Upload Project* (um `.zip` da pasta `relatorio/`), confirmar que o
+  *Main document* é `main.tex` e o compilador é *pdfLaTeX*, e carregar em *Recompile*. A bibliografia é feita sozinha.
+- **No computador:** instalar o [TeX Live](https://tug.org/texlive/) ou o [MiKTeX](https://miktex.org/) e, na pasta
+  `relatorio/`:
+
+  ```bash
+  latexmk -pdf main.tex
+  ```
+
+  Sem `latexmk`, a sequência equivalente é `pdflatex main.tex`, `bibtex main`, `pdflatex main.tex`,
+  `pdflatex main.tex`. O resultado é `relatorio/main.pdf`.
+
 ## Como correr
 
 Requisitos: Docker Desktop.
@@ -255,7 +272,16 @@ cd backend && E2E_URL=http://localhost:8080/api npm run test:e2e   # 12 testes c
 ./scripts/teste-backup-restore.sh            # cópia → perda de dados simulada → restauro
 ```
 
-O teste de integração usa as palavras-passe de `GERENTE_PASSWORD` e `STOCK_PASSWORD`.
+O teste de integração entra com as contas `gerente` e `stock`. Se não houver variáveis `GERENTE_PASSWORD` e
+`STOCK_PASSWORD` no terminal, usa as do `.env.example` (`gerente12345678` e `stock12345678`); se mudou as palavras-passe
+no `.env`, defina-as também no terminal. Em PowerShell (com a aplicação a correr, e a partir da pasta `backend`):
+
+```powershell
+$env:E2E_URL = "http://localhost:8080/api"
+npm run test:e2e
+```
+
+Altera dados de demonstração: use-o só com `SEED_DEMO=true`. Se repetir, espere 1 minuto (limite de logins por minuto).
 
 Os resultados estão em [evidencias](evidencias/): testes, falha da BD e restauro, nmap (localhost, Wi-Fi e Tailscale) e
 OWASP ZAP (antes e depois de corrigir o nginx). A lista de casos (normal, falha, limite) está em

@@ -4,15 +4,15 @@
 //     cd backend && E2E_URL=http://localhost:8080/api npm run test:e2e
 //
 // Pressupõe: SEED_DEMO=true. Usa as palavras-passe de GERENTE_PASSWORD e STOCK_PASSWORD (se não estiverem
-// definidas, as de demonstração). Para repetir, espere 1 minuto (o servidor limita os logins por minuto).
+// definidas, as do .env.example: gerente12345678 e stock12345678). Para repetir, espere 1 minuto (o servidor limita os logins por minuto).
 // Não é pensado para correr contra dados reais: cria e altera registos.
 
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 
 const BASE = process.env.E2E_URL;
-const GERENTE_PW = process.env.GERENTE_PASSWORD || 'gerente123';
-const FUNC_PW = process.env.STOCK_PASSWORD || process.env.FUNCIONARIO_PASSWORD || 'stock123';
+const GERENTE_PW = process.env.GERENTE_PASSWORD || 'gerente12345678';
+const FUNC_PW = process.env.STOCK_PASSWORD || process.env.FUNCIONARIO_PASSWORD || 'stock12345678';
 
 const skip = BASE ? false : 'defina E2E_URL (ex.: http://localhost:8080/api) para correr os testes de integração';
 

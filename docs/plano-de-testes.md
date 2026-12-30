@@ -11,10 +11,10 @@ desenvolvimento, como gerente e como gestor de stock, no PC e com o ecrã de um 
 |---|---|
 | Entrada e saída atualizam a quantidade; ficam no histórico com o utilizador | I `stock: entrada e saída…` |
 | Aceita vírgula decimal (`2,5`) | A `quantidade válida com vírgula…` |
-| Lista de compras = necessário do plano + mínimo − stock | U `lista de compras: …` (4 testes), I `planeamento…` |
-| Encomenda recebida entra no stock | I `encomendas: gerente cria, funcionário recebe…` |
+| Lista de compras = o que o plano ainda gasta − stock − já encomendado (sem mínimo) | U `lista de compras: …`, I `planeamento…` |
+| Encomenda recebida entra no stock | I `encomendas: só o gerente encomenda e recebe; o stock entra…` |
 | Vendas/sobras e estatísticas | I `vendas e estatísticas…`, U `estatísticas: …` |
-| Comparação sazonal e sugestão de quantidade | U `sazonal: …` (5), I `sazonais: …` |
+| Comparação sazonal e sugestão de quantidade | U `sazonal: …` (5), I `épocas festivas: …` |
 
 ## Caso de falha — "indisponibilidade da base de dados MySQL"
 
@@ -46,7 +46,7 @@ auditoria regista as ações (I).
 | Frontend: `cd frontend && npm test` | **16/16** | `evidencias/testes-frontend.txt` |
 | Integração: `npm run test:e2e` contra a aplicação real | **12/12** | `evidencias/testes-integracao.txt` |
 | Falha da BD, recuperação e restauro de uma cópia | 503 com a BD parada, recupera sozinho, dados restaurados | `evidencias/falha-bd-e-restauro.txt` |
-| Percurso no browser (E2E `fase7`) | **32/32** | o mesmo percurso no vídeo (`video_demo/`) |
+| Percurso no browser (E2E `fase7`, Playwright, no desenvolvimento) | **32/32** | os scripts não estão no repositório; o percurso vê-se no vídeo (`video_demo/`) |
 | nmap e OWASP ZAP | ver a última tabela | `evidencias/nmap-*.txt`, `evidencias/zap-*.html` |
 
 Os testes de integração e o teste de falha correram com MariaDB 10.11 e o backend a correr diretamente com Node
@@ -63,7 +63,7 @@ resultado em `evidencias/`.
 | Base de dados em baixo ao confirmar | falha | 503; o telemóvel mantém a fila | `purchases.test.js`, `frontend/test/offlineQueue.test.js` |
 | Quantidade negativa, lote vazio ou com 101 itens | limite | 400 | `purchases.test.js` |
 | Pedido com cabeçalho `X-API-Key` (as chaves de API foram retiradas) | segurança | 401 | `purchases.test.js` |
-| Telemóvel com Tailscale abre `https://….ts.net` | normal | sem aviso de certificado; PWA instala | manual (README, "Acesso de fora do café") |
+| Telemóvel com Tailscale abre `https://….ts.net` | normal | sem aviso de certificado; PWA instala | manual (README, "Acesso pelo telemóvel (Tailscale)") |
 | Telemóvel sem Tailscale (ou no Wi-Fi do café) tenta `http://IP-do-PC:8080` | segurança | não liga (porta só em localhost) | manual |
 | Dispositivo removido na consola do Tailscale | segurança | deixa de chegar à aplicação | manual |
 | Contrato OpenAPI válido e coerente com as rotas | normal | cada caminho existe; os protegidos dão 401 sem credenciais | `backend/test/openapi.test.js` |
@@ -72,7 +72,7 @@ resultado em `evidencias/`.
 
 | Caso | Tipo | Esperado | Onde está a evidência |
 |---|---|---|---|
-| Stock tenta encomendas, vendas, fornecedores (escrita), estatísticas, épocas, chaves | segurança | 403; o menu não mostra essas páginas | `backend/test/stockrole.test.js`, E2E |
+| Stock tenta encomendas, vendas, fornecedores (escrita), estatísticas, épocas | segurança | 403; o menu não mostra essas páginas | `backend/test/stockrole.test.js`, E2E |
 | Stock edita produto de encomenda / associa a fornecedor de encomenda | segurança | 403 "só o gerente" | `stockrole.test.js`, E2E |
 | Stock regista perda num produto de encomenda | normal | aceite | `stockrole.test.js`, E2E |
 | Alertas do stock | normal | só produtos de compra, sem encomendas | `stockrole.test.js` |
@@ -181,4 +181,4 @@ Executar: `cd backend && npm test` e `cd frontend && npm test`.
 |---|---|---|---|---|
 | nmap às portas 8080, 3000, 3306 e 443 em localhost, no IP do Wi-Fi e no IP do Tailscale | segurança (rede) | só 8080 em localhost e 443 pelo Tailscale; backend e MySQL nunca expostos | igual ao esperado | `evidencias/nmap-localhost.txt`, `nmap-wifi.txt`, `nmap-tailscale.txt` |
 | OWASP ZAP baseline (análise passiva) a http://localhost:8080 | segurança (web) | sem alertas altos | antes: 0 altos, 2 médios (CSP sem `base-uri` e com `'unsafe-inline'` nos estilos), 4 baixos (cabeçalhos Cross-Origin-* e Permissions-Policy em falta), 4 informativos | `evidencias/zap-baseline-antes.html` |
-| O mesmo, depois de corrigir os cabeçalhos no nginx | recuperação | médios e baixos corrigidos | 0 médios, 0 baixos; ficam 3 informativos explicados (falso positivo "db" no JS minificado; cache dos ficheiros com hash, de propósito; "aplicação moderna"). Avisos 6 → 3, verificações aprovadas 62 → 65 | `evidencias/zap-baseline-depois.html`, `frontend/nginx.conf` |
+| O mesmo, depois de corrigir os cabeçalhos no nginx | recuperação | médios e baixos corrigidos | 0 médios, 0 baixos; ficam 4 alertas informativos explicados (falso positivo "db" no JS minificado; dois de cache dos ficheiros com hash, de propósito; "aplicação moderna"). Na consola do ZAP: avisos 6 → 3, verificações aprovadas 62 → 65 | `evidencias/zap-baseline-depois.html`, `frontend/nginx.conf` |

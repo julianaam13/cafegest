@@ -106,7 +106,7 @@ Web (ZAP \cite{zap-baseline}) & Sem falhas graves na aplicação web & Antes: 6 
 O ZAP (procura falhas de segurança em aplicações web) mostrou que faltavam regras de segurança no nginx, que eu
 achava completas; corrigi o \texttt{frontend/nginx.conf} e voltei a correr o ZAP, já
 sem avisos. \textbf{Limitações:} o ZAP só observou as respostas, sem atacar nem iniciar sessão (os ataques à API estão
-nos testes automáticos); nos telemóveis reais o teste foi manual. \textbf{Por fazer:} 2FA, análise ativa autenticada e teste com a equipa do café.
+nos testes automáticos); nos telemóveis reais o teste foi manual. Os testes de integração e de falha da base de dados correram em MariaDB 10.11, sem Docker; a aplicação em Docker usa MySQL 8. \textbf{Por fazer:} 2FA, análise ativa autenticada e teste com a equipa do café.
 
 \section{Contributo próprio e uso de IA}
 \textbf{Reutilizado:} React, Express, MySQL, nginx, Docker, Tailscale, nmap, ZAP e bibliotecas (ver README).
